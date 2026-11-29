@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "backend.h"
+#include "tide_cam_internal.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -24,6 +25,7 @@ struct tide_cam {
     uint32_t slot_count;
     uint32_t *queue, head, count;
     int stop_requested, terminal, joined, cleanup_status;
+    int keep_system;
     tide_cam_stats stats;
     enum jpeg_state jpeg_state;
     tide_cam_jpeg_pair jpeg;
@@ -204,11 +206,10 @@ static void *capture(void *arg)
     while (c->jpeg_state == JPEG_ENCODING) pthread_cond_wait(&c->ready, &c->mutex);
     pthread_mutex_unlock(&c->mutex);
     char error[TIDE_CAM_ERROR_SIZE] = "";
-    int keep_system = c->config.jpeg_quality || c->config.sync == TIDE_CAM_SYNC_SENSOR_MASTER;
-    int status = keep_system ? tide_backend_stop(c->backend, error) :
-                              tide_backend_close(c->backend, error);
+    int status = c->keep_system ? tide_backend_stop(c->backend, error) :
+                                 tide_backend_close(c->backend, error);
     pthread_mutex_lock(&c->mutex);
-    if (!keep_system) c->backend = NULL;
+    if (!c->keep_system) c->backend = NULL;
     c->cleanup_status = status;
     if (status && c->terminal == TIDE_CAM_STOPPED) {
         c->terminal = status;
@@ -230,8 +231,8 @@ static void destroy(tide_cam *c)
     free(c);
 }
 
-int tide_cam_open(const tide_cam_config *requested, tide_cam **camera,
-                  char *error, uint32_t error_size)
+static int open_camera(const tide_cam_config *requested, tide_cam **camera,
+                       char *error, uint32_t error_size, int retain_media)
 {
     tide_cam_caps caps;
     if (!camera) return TIDE_CAM_INVALID;
@@ -261,6 +262,7 @@ int tide_cam_open(const tide_cam_config *requested, tide_cam **camera,
     tide_cam *c = calloc(1, sizeof(*c));
     if (!c) return TIDE_CAM_NO_MEMORY;
     c->config = *config;
+    c->keep_system = retain_media || config->jpeg_quality || config->sync == TIDE_CAM_SYNC_SENSOR_MASTER;
     pthread_condattr_t attr;
     if (pthread_mutex_init(&c->mutex, NULL)) { free(c); return TIDE_CAM_IO; }
     if (pthread_condattr_init(&attr)) { pthread_mutex_destroy(&c->mutex); free(c); return TIDE_CAM_IO; }
@@ -292,6 +294,18 @@ int tide_cam_open(const tide_cam_config *requested, tide_cam **camera,
     }
     *camera = c;
     return TIDE_CAM_OK;
+}
+
+int tide_cam_open(const tide_cam_config *config, tide_cam **camera,
+                  char *error, uint32_t error_size)
+{
+    return open_camera(config, camera, error, error_size, 0);
+}
+
+int tide_cam_open_retaining_media(const tide_cam_config *config, tide_cam **camera,
+                                  char *error, uint32_t error_size)
+{
+    return open_camera(config, camera, error, error_size, 1);
 }
 
 int tide_cam_acquire(tide_cam *c, const tide_cam_frame_set **frames, int timeout_ms)

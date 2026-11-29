@@ -12,9 +12,10 @@ void loadCameraSettings(tide_cam_config& config) {
   throw std::runtime_error(std::string("Camera settings: ")+error);
 }
 
-TideCamera::TideCamera(const tide_cam_config& config):allow_partial_(config.allow_partial!=0) {
+TideCamera::TideCamera(const tide_cam_config& config, decltype(&tide_cam_open) open_camera)
+ :allow_partial_(config.allow_partial!=0) {
  char message[256]{};
- int status=tide_cam_open(&config,&camera_,message,sizeof(message));
+ int status=open_camera(&config,&camera_,message,sizeof(message));
  if (status) throw std::runtime_error(std::string("tide_cam open: ")+tide_cam_status_string(status)+": "+message);
  std::cout << "camera_exposure_max_us=" << config.exposure_max_us << '\n';
 }

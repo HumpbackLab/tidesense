@@ -8,7 +8,7 @@
 // Own image copies: VIO retains keyframes and writers queue frames beyond next().
 class TideCamera {
  public:
-  explicit TideCamera(const tide_cam_config& config);
+  explicit TideCamera(const tide_cam_config& config, decltype(&tide_cam_open) open_camera=tide_cam_open);
   ~TideCamera();
   TideCamera(const TideCamera&)=delete;
   TideCamera& operator=(const TideCamera&)=delete;

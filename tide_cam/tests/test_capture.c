@@ -1,5 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
-#include "tide_cam.h"
+#include "tide_cam_internal.h"
 #include "backend_mock.h"
 #include <assert.h>
 #include <pthread.h>
@@ -278,6 +278,19 @@ static void test_fifo_overflow(void)
     assert(!tide_cam_get_error(camera, error, sizeof(error)) && strstr(error, "pool"));
     assert(!tide_cam_close(camera));
 }
+static void test_media_owner_survives_capture_fault(void)
+{
+    mock_reset();
+    tide_cam_config config;
+    assert(!tide_cam_config_init(&config, sizeof(config)));
+    tide_cam *camera;
+    assert(!tide_cam_open_retaining_media(&config, &camera, NULL, 0));
+    mock_fail(TIDE_CAM_IO);
+    const tide_cam_frame_set *frames;
+    assert(tide_cam_acquire(camera, &frames, 1000) == TIDE_CAM_IO);
+    assert(!tide_cam_stop(camera) && mock_active());
+    assert(!tide_cam_close(camera) && !mock_active());
+}
 struct waiter { tide_cam *camera; int result; };
 static void *wait_frame(void *arg)
 {
@@ -317,6 +330,7 @@ int main(void)
     test_fifo_drop_oldest();
     test_resolutions();
     test_fifo_overflow();
+    test_media_owner_survives_capture_fault();
     test_stop_and_failure();
     puts("tide_cam: validation, frame lifetime, latest/FIFO, overflow, stop and failure tests passed");
     return 0;

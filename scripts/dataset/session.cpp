@@ -1,6 +1,7 @@
 #include "writer.hpp"
 #include "session.hpp"
 #include "preview.hpp"
+#include "tide_cam_internal.h"
 #include <future>
 #include <sstream>
 #include <poll.h>
@@ -209,7 +210,8 @@ int datasetSession(int argc,char** argv) {
   ConsoleLevel console;
   Shared shared;
   shared.exposure_max_us=config.exposure_max_us;
-  TideCamera camera(config); LivePair pair;
+  // Keep VPSS/VENC resources valid until PreviewServer has been destroyed.
+  TideCamera camera(config, tide_cam_open_retaining_media); LivePair pair;
   if (!camera.next(pair,interrupted)) return 1;
   PreviewServer preview(config,httpToken);shared.preview=&preview;
   Control control(shared,socketPath);
@@ -294,7 +296,7 @@ int datasetSession(int argc,char** argv) {
   if (finishing.valid()) {
    std::string result=finishing.get(); if (fatal.empty()) fatal=result;
   }
-  imu.stop(); camera.stop();
+  imu.stop();
   if (!fatal.empty()) throw std::runtime_error(fatal);
   return 0;
  } catch (const std::exception& e) { std::cerr << "Session error: " << e.what() << '\n'; return 1; }
