@@ -332,6 +332,17 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
         snprintf(error, TIDE_CAM_ERROR_SIZE, "Requested sensor frame rate is unavailable");
         return TIDE_CAM_UNSUPPORTED;
     }
+    if (config->analog_gain_q10 || config->isp_gain_q10) {
+        if (!sensor_sync || raw8 || config->analog_gain_q10 < 1024 ||
+            config->analog_gain_q10 > 15872 || config->isp_gain_q10 < 1024 || config->isp_gain_q10 > 32767) {
+            snprintf(error, TIDE_CAM_ERROR_SIZE, "Fixed gains require sensor-master ISP capture and values within sensor limits");
+            return TIDE_CAM_UNSUPPORTED;
+        }
+    }
+    if (config->auto_exposure && (!sensor_sync || raw8)) {
+        snprintf(error, TIDE_CAM_ERROR_SIZE, "Automatic exposure requires sensor-master ISP capture");
+        return TIDE_CAM_UNSUPPORTED;
+    }
     if (raw8 && config->jpeg_quality) {
         snprintf(error, TIDE_CAM_ERROR_SIZE, "Front-end RAW capture supplies mono8 frames");
         return TIDE_CAM_UNSUPPORTED;
@@ -432,10 +443,27 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
         ae.stAuto.stExpTimeRange.u32Max = config->exposure_max_us;
         if (ae.stAuto.stExpTimeRange.u32Min > config->exposure_max_us)
             ae.stAuto.stExpTimeRange.u32Min = config->exposure_max_us;
-        if (sensor_sync) {
+        if (config->auto_exposure) {
+            ae.enOpType = OP_TYPE_AUTO;
+            ae.stAuto.enAEMode = AE_MODE_FIX_FRAME_RATE;
+            ae.stAuto.stAntiflicker.bEnable = CVI_TRUE;
+            ae.stAuto.stAntiflicker.enFrequency = AE_FREQUENCE_50HZ;
+            /* Allow shorter shutters in bright light instead of overexposing
+             * at a forced 10 ms minimum. Longer shutters follow 50 Hz steps. */
+            ae.stAuto.stAntiflicker.enMode = ISP_ANTIFLICKER_AUTO_MODE;
+        } else if (sensor_sync) {
             ae.enOpType = OP_TYPE_MANUAL;
             ae.stManual.enExpTimeOpType = OP_TYPE_MANUAL;
             ae.stManual.u32ExpTime = config->exposure_max_us;
+            if (config->analog_gain_q10) {
+                ae.stManual.enGainType = AE_TYPE_GAIN;
+                ae.stManual.enAGainOpType = OP_TYPE_MANUAL;
+                ae.stManual.enDGainOpType = OP_TYPE_MANUAL;
+                ae.stManual.enISPDGainOpType = OP_TYPE_MANUAL;
+                ae.stManual.u32AGain = config->analog_gain_q10;
+                ae.stManual.u32DGain = 1024; /* OV9281 sensor digital gain is fixed at 1x. */
+                ae.stManual.u32ISPDGain = config->isp_gain_q10;
+            }
         }
         TRY(CVI_ISP_SetExposureAttr(p, &ae));
     }
@@ -708,7 +736,7 @@ int tide_backend_read(tide_cam_backend *b, tide_cam_frame_set *out, uint8_t *pix
     b->progress_ns = monotonic_ns();
     if (b->warmup) { --b->warmup; return TIDE_CAM_TIMEOUT; }
     if (b->edge_enabled) {
-        if (!b->exposure_ns) {
+        if (!b->config.auto_exposure && !b->exposure_ns) {
             uint32_t lines[2];
             for (int p = 0; p < 2; ++p) {
                 int high = ov9281_read_register(p, 0x3500);
@@ -725,6 +753,14 @@ int tide_backend_read(tide_cam_backend *b, tide_cam_frame_set *out, uint8_t *pix
             }
             const OV9281_MODE_S *mode = ov9281_get_mode(0);
             b->exposure_ns = (uint64_t)lines[0] * mode->u32HtsDef * 1000 / 80;
+            if (b->config.analog_gain_q10) {
+                for (int p = 0; p < 2; ++p) {
+                    ISP_EXP_INFO_S info;
+                    if (CVI_ISP_QueryExposureInfo(p, &info) == CVI_SUCCESS)
+                        fprintf(stderr, "tide_cam: camera=%d gain_q10 analog=%u digital=%u isp=%u\n",
+                                p, info.u32AGain, info.u32DGain, info.u32ISPDGain);
+                }
+            }
         }
         b->last_fsin = fsin_sequence;
         out->fsin_sequence = fsin_sequence;

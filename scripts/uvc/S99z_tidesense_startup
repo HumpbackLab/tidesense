@@ -1,0 +1,133 @@
+#!/bin/sh
+set -eu
+PATH=/sbin:/usr/sbin:/bin:/usr/bin
+export PATH
+
+settings_dir=/mnt/data/tide-configurator
+settings=$settings_dir/startup.conf
+run_dir=/run/tidesense-startup
+uvc=/mnt/data/tidesense-uvc/run.sh
+vio=/mnt/data/schurvins-gcc11-native-dds
+
+fail() { echo "TideSense startup: $*" >&2; exit 1; }
+
+validate() {
+ # Replace the retired web preset while accepting saved configurations.
+ [ "$uvc_profile" != 400p50-lock ] || uvc_profile=400p50-ae
+ case "$program" in uvc|vio|none) ;; *) fail "invalid startup program" ;; esac
+ case "$uvc_profile" in 800p60|400p40|400p50-ae|400p50-ae-lock|480p180|400p210) ;; *) fail "invalid UVC profile" ;; esac
+ case "$vio_output" in pose|pose_images) ;; *) fail "invalid VIO output" ;; esac
+ for address in "$device" "$peer"; do
+  case "$address" in ''|*[!0-9A-Fa-f.:]*) fail "invalid DDS address" ;; esac
+ done
+ case "$domain" in ''|*[!0-9]*) fail "invalid ROS domain" ;; esac
+ [ "${#domain}" -le 3 ] && [ "$domain" -le 232 ] || fail "invalid ROS domain"
+}
+
+read_settings() {
+ program=uvc
+ uvc_profile=400p40
+ vio_output=pose
+ device=192.168.123.99
+ peer=192.168.123.2
+ domain=0
+ if [ -f "$settings" ]; then
+  while IFS='=' read -r key value; do
+   case "$key" in
+    program) program=$value ;;
+    uvc_profile) uvc_profile=$value ;;
+    vio_output) vio_output=$value ;;
+    device) device=$value ;;
+    peer) peer=$value ;;
+    domain) domain=$value ;;
+    ''|\#*) ;;
+    *) fail "unknown setting: $key" ;;
+   esac
+  done < "$settings"
+ fi
+ validate
+}
+
+uvc_state() {
+ if [ -d /run/tidesense-uvc-switch.lock ]; then echo switching
+ elif [ -d /run/tidesense-uvc ]; then echo active
+ else echo stopped
+ fi
+}
+
+show_settings() {
+ printf '{"program":"%s","uvc_profile":"%s","vio_output":"%s","uvc_state":"%s"}\n' \
+  "$program" "$uvc_profile" "$vio_output" "$(uvc_state)"
+}
+
+save_settings() {
+ [ "$#" -eq 6 ] || fail "configure requires PROGRAM PROFILE OUTPUT DEVICE PEER DOMAIN"
+ program=$1 uvc_profile=$2 vio_output=$3 device=$4 peer=$5 domain=$6
+ validate
+ mkdir -p "$settings_dir"
+ temporary=$(mktemp "$settings_dir/.startup.conf.XXXXXX")
+ trap 'rm -f "$temporary"' EXIT
+ printf 'program=%s\nuvc_profile=%s\nvio_output=%s\ndevice=%s\npeer=%s\ndomain=%s\n' \
+  "$program" "$uvc_profile" "$vio_output" "$device" "$peer" "$domain" > "$temporary"
+ mv -f "$temporary" "$settings"
+ show_settings
+}
+
+vio_running() {
+ [ -f "$run_dir/vio.pid" ] || return 1
+ read -r vio_pid < "$run_dir/vio.pid"
+ case "$vio_pid" in ''|*[!0-9]*) return 1 ;; esac
+ [ -r "/proc/$vio_pid/cmdline" ] || return 1
+ command_line=$(tr '\000' ' ' < "/proc/$vio_pid/cmdline")
+ case "$command_line" in *'/bin/schurvins_stereo --vio '*) return 0 ;; *) return 1 ;; esac
+}
+
+start_vio() {
+ if vio_running; then return 0; fi
+ [ "$(uvc_state)" = stopped ] || fail "stop UVC before starting VIO"
+ mkdir -p "$run_dir" "$settings_dir/vio"
+ SCHUR_ROS=1 SCHUR_PREDICTION=0 ROS_DOMAIN_ID=$domain
+ export SCHUR_ROS SCHUR_PREDICTION ROS_DOMAIN_ID
+ unset SCHUR_JPEG_QUALITY
+ if [ -x "$vio/run.sh" ]; then
+  sed -e "s/192\.168\.123\.99/$device/g" -e "s/192\.168\.123\.2\"/$peer\"/g" \
+   "$vio/cyclonedds.xml" > "$run_dir/cyclonedds.xml"
+  CYCLONEDDS_URI=file://$run_dir/cyclonedds.xml
+  export CYCLONEDDS_URI
+  if [ "$vio_output" = pose_images ]; then export SCHUR_JPEG_QUALITY=49; fi
+ else
+  vio=/mnt/data/schurvins-gcc11-static-micro-ros
+  [ -x "$vio/run.sh" ] || fail "install SchurVINS with ROS support"
+  [ "$vio_output" = pose ] || fail "stereo image publishing requires native DDS"
+  SCHUR_MICRO_ROS_AGENT=$peer SCHUR_MICRO_ROS_DOMAIN=$domain
+  export SCHUR_MICRO_ROS_AGENT SCHUR_MICRO_ROS_DOMAIN
+ fi
+ [ -f "$vio/schurvins.yaml" ] || fail "VIO calibration is missing"
+ nohup "$vio/run.sh" --vio "$vio/schurvins.yaml" auto /dev/null 0 \
+  </dev/null >"$settings_dir/vio/vio.log" 2>&1 &
+ printf '%s\n' "$!" > "$run_dir/vio.pid"
+}
+
+case "${1:-settings}" in
+ settings) read_settings; show_settings ;;
+ configure) shift; save_settings "$@" ;;
+ start)
+  read_settings
+  case "$program" in
+   uvc) export TIDESENSE_UVC_SENSOR_SYNC=1; exec "$uvc" start "$uvc_profile" ;;
+   vio) start_vio ;;
+   none) ;;
+  esac
+  ;;
+ stop-uvc)
+  case "$(uvc_state)" in
+   active) exec "$uvc" stop ;;
+   switching) fail "USB switch in progress" ;;
+  esac
+  ;;
+ stop)
+  if vio_running; then kill -INT "$vio_pid"; fi
+  if [ "$(uvc_state)" = active ]; then exec "$uvc" stop; fi
+  ;;
+ *) fail "usage: $0 {start|stop|settings|configure|stop-uvc}" ;;
+esac

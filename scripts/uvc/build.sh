@@ -18,7 +18,7 @@ mkdir -p "$out/bin"
  -I cvi_mpi/include -I cvi_mpi/modules/isp/include/cv181x \
  -I cvi_mpi/sample/common -I cvi_mpi/component/isp/sensor/cv182x/ov_ov9281 -I cvi_mpi/component/isp/common -I cvi_mpi/3rdparty/inih \
  -I linux_5.10/build/sg2002_tidesense_arm64_sd/usr/include \
- scripts/uvc/main.c scripts/uvc/mode.c scripts/uvc/camera.c scripts/uvc/imu.c \
+ scripts/uvc/main.c scripts/uvc/mode.c scripts/uvc/camera.c scripts/uvc/phase.c scripts/uvc/phase_meter.c scripts/uvc/imu.c \
  scripts/uvc/protocol.c scripts/uvc/output.c "$cam_build/libtide_cam.a" \
  -o "$out/bin/tidesense_uvc" \
  -Wl,--wrap=CVI_VI_SetChnAttr -Wl,--wrap=CVI_ISP_SetPubAttr \
@@ -27,8 +27,12 @@ mkdir -p "$out/bin"
  -lisp -lisp_algo -lae -laf -lawb -lsns_full -lini \
  -Wl,--end-group -Wl,-Bdynamic -lpthread -lm -ldl -latomic -lrt
 "${CROSS_COMPILE}strip" "$out/bin/tidesense_uvc"
+bash "$sdk/scripts/uvc/build-fast-meter.sh" "$sdk" "$out/bin/tidesense_phase_meter"
+install -m 755 scripts/uvc/S99z_tidesense_startup \
+ "$sdk/build/boards/cv181x/sg2002_tidesense_arm64_sd/rootfs_script/S99z_tidesense_startup"
 cp scripts/uvc/run.sh scripts/uvc/sensor_cfg.ini scripts/uvc/README.md \
- scripts/uvc/VALIDATION.md scripts/uvc/decode.py "$out/"
-chmod +x "$out/run.sh"
+ scripts/uvc/VALIDATION.md scripts/uvc/decode.py scripts/uvc/survey.sh scripts/uvc/light_meter.sh \
+ scripts/uvc/S99z_tidesense_startup "$out/"
+chmod +x "$out/run.sh" "$out/survey.sh"
 tar -C "$(dirname "$out")" -cf "$out-a53.tar" tidesense-uvc
 echo "Built $out-a53.tar"

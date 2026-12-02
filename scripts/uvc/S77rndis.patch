@@ -1,0 +1,17 @@
+--- a/etc/init.d/S77rndis
++++ b/etc/init.d/S77rndis
+@@ -12,6 +12,14 @@
+     echo device > /proc/cviusb/otg_role
+     printf "Starting rndis: "
+     /etc/run_usb.sh probe rndis
++    # S99user initializes the camera drivers. S99z will bind the finished
++    # composite gadget after those drivers are available.
++    if [ -x /mnt/data/tidesense-uvc/run.sh ] &&
++       /etc/init.d/S99z_tidesense_startup settings | grep -q '"program":"uvc"'; then
++      touch /run/tidesense-uvc-deferred
++      exit 0
++    fi
++
+     /etc/run_usb.sh start
+     ifconfig usb0 up
+     ifconfig usb0 192.168.123.99 netmask 255.255.255.0

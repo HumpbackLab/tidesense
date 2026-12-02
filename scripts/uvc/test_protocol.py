@@ -44,12 +44,19 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(meta["imu"][0]["timestamp_ns"], 1002500000)
         self.assertAlmostEqual(meta["imu"][0]["gyro_rad_s"][0], -1234 * .001065264)
 
+    def test_fsin_phase_trim_converges_without_leaving_vts_page(self):
+        executable = self.root / "phase-test"
+        subprocess.run(["cc", "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
+                        str(HERE / "test_phase.c"), str(HERE / "phase.c"),
+                        "-o", str(executable)], check=True)
+        subprocess.run([str(executable)], check=True)
+
     def test_sdk_ioctl_success_and_empty_events(self):
         result = subprocess.run([str(self.uvc_test)], text=True, capture_output=True, check=True)
         self.assertIn("IMU committed exactly once", result.stdout)
 
     def test_synchronized_profiles_round_trip(self):
-        for fps in (40, 60, 180, 210):
+        for fps in (25, 40, 50, 60, 180, 210):
             with self.subTest(fps=fps):
                 stream = subprocess.check_output([str(self.executable), str(fps)])
                 frame = next(decode.iter_jpegs(io.BytesIO(stream)))

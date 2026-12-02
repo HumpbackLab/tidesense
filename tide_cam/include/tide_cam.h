@@ -79,6 +79,11 @@ typedef struct {
     /* Preview only: deliver available cameras independently. Default 0 requires
      * a complete stereo pair. Incompatible with direct VI JPEG encoding. */
     uint32_t allow_partial;
+    /* Fixed sensor-master ISP gains in Q10 (1024 = 1x). Both zero use ISP auto gain. */
+    uint32_t analog_gain_q10, isp_gain_q10;
+    /* 1=automatic exposure/gain, sensor-master ISP only; 50 Hz auto antiflicker.
+     * exposure_max_us remains the upper bound. Default 0 keeps fixed exposure. */
+    uint32_t auto_exposure;
 } tide_cam_config;
 
 typedef struct {
@@ -114,6 +119,7 @@ typedef struct {
     tide_cam_frame frames[TIDE_CAM_MAX_CAMERAS];
     /* Only populated in SENSOR_MASTER mode. FSIN is the observed edge in
      * CLOCK_MONOTONIC. Exposure duration does not locate the exposure midpoint. */
+    /* exposure_ns=0 in automatic mode: the two cameras can expose differently. */
     uint64_t fsin_sequence, fsin_timestamp_ns, exposure_ns;
 } tide_cam_frame_set;
 

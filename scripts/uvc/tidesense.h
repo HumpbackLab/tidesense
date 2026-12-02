@@ -20,6 +20,7 @@
 #define TS_FLAG_PAIR_DROP 8U
 #define TS_FLAG_DISCONTINUITY 16U
 #define TS_FLAG_FSIN_MONOTONIC 32U
+#define TS_GAIN_ONE_Q10 1024U
 
 struct ts_mode {
  const char *name;
@@ -27,6 +28,21 @@ struct ts_mode {
 };
 
 const struct ts_mode *ts_mode_find(const char *);
+
+#define TS_PHASE_TILES 24U
+struct ts_phase_sample {
+ uint64_t stamp_ns;
+ uint16_t luma[TS_PHASE_TILES]; /* Mean gray level times 100. */
+ uint16_t clipped[TS_PHASE_TILES]; /* Saturated pixel fraction times 1000. */
+};
+struct ts_phase_plan {
+ uint64_t anchor_ns, light_period_ns, observed_until_ns;
+};
+void ts_phase_meter(struct ts_phase_sample *, unsigned eye, const uint8_t *, unsigned stride);
+int ts_phase_fit_files(const char *survey, const char *registration, const char *output);
+int ts_phase_load(const char *, struct ts_phase_plan *, uint64_t max_age_ns, uint64_t now_ns);
+int64_t ts_phase_error(const struct ts_phase_plan *, uint64_t edge_ns);
+unsigned ts_phase_frame_lines(unsigned center_lines, unsigned row_ns, int64_t error_ns);
 
 struct ts_sample {
  uint64_t seq, ns;
@@ -59,9 +75,11 @@ struct ts_source {
  pthread_t thread;
  int thread_started;
  atomic_int quit, error, ready;
- unsigned quality, master_camera_id;
+ unsigned quality, master_camera_id, exposure_us;
  int sensor_sync;
+ struct ts_phase_plan phase;
  const char *ini;
+ const char *phase_meter_path;
  const struct ts_mode *mode;
 };
 extern volatile sig_atomic_t ts_stopped;
