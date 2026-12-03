@@ -7,6 +7,7 @@
 volatile sig_atomic_t ts_stopped;
 int main(int argc, char **argv) {
  unsigned fps = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 10) : 40;
+ unsigned exposure_ns = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 10) : 500000;
  int sensor_sync = argc > 1;
  struct ts_frame *f = calloc(1, sizeof(*f));
  struct ts_imu *imu = calloc(1, sizeof(*imu));
@@ -22,7 +23,7 @@ int main(int argc, char **argv) {
   f->fps = fps;
   if (sensor_sync) {
    f->fsin_ns = f->left_ns - 1000000;
-   f->exposure_ns = 500000;
+   f->exposure_ns = exposure_ns;
   }
   for (unsigned i = 0; i < 10; ++i) {
    samples[i].seq = (frame - 1) * 10 + i + 1;

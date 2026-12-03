@@ -10,7 +10,7 @@ frames=${2:-850}
 registration=${3:-}
 registration_mode=${4:-400p50}
 meter=${5:-}
-[ -z "$meter" ] || [ "$meter" = --meter ] || fail 'Invalid survey mode'
+case "$meter" in ''|--meter|--meter-wide) ;; *) fail 'Invalid survey mode' ;; esac
 case "$registration_mode" in 400p50) ;; *) fail 'Registration mode must be 400p50' ;; esac
 if [ -n "$registration" ]; then
  case "$registration" in /mnt/data/*) ;; *) fail 'Registration output must be under /mnt/data' ;; esac
@@ -57,7 +57,7 @@ finish() {
  exit "$result"
 }
 
-if [ "$meter" = --meter ]; then
+if [ -n "$meter" ]; then
  [ -d "$switch" ] && [ ! -d "$state" ] && [ -n "$registration" ] || fail 'Metering requires an idle camera and the switch lock'
 else
  [ ! -d "$switch" ] || fail 'USB switching is already active'
@@ -81,8 +81,8 @@ if [ "$(cat "$vi/parameters/tidesense_fe_only")" != Y ]; then
  front_changed=1
  insmod "$module" tidesense_fe_only=1
 fi
-if [ "$meter" = --meter ]; then
- if [ -x "$base/bin/tidesense_phase_meter" ]; then
+if [ -n "$meter" ]; then
+ if [ "$meter" = --meter ] && [ -x "$base/bin/tidesense_phase_meter" ]; then
   # Only the left sensor streams. Measure at ~990 Hz in a 640x32 RAW8 strip;
   # the following final-mode capture calibrates the absolute exposure phase.
   "$base/bin/tidesense_phase_meter" "$out" 3400

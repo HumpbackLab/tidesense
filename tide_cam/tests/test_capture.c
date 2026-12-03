@@ -136,27 +136,14 @@ static void test_config_size(void)
     assert(config.struct_size == sizeof(config));
     assert(config.master_camera_id == TIDE_CAM_MASTER_UNSPECIFIED);
     uint32_t exposure = config.exposure_max_us;
-    size_t v1_size = offsetof(tide_cam_config, analog_gain_q10);
-    assert(tide_cam_config_init(&config, v1_size - 1) == TIDE_CAM_INVALID);
-    assert(tide_cam_config_init(&config, sizeof(config) - 1) == TIDE_CAM_UNSUPPORTED);
+    assert(tide_cam_config_init(&config, sizeof(config) - 1) == TIDE_CAM_INVALID);
     assert(tide_cam_config_init(&config, sizeof(config) + 4) == TIDE_CAM_UNSUPPORTED);
     assert(config.struct_size == sizeof(config) && config.exposure_max_us == exposure);
 
     tide_cam *camera = NULL;
     char error[256];
-    config.struct_size = (uint32_t)v1_size - 1;
+    config.struct_size = sizeof(config) - 1;
     assert(tide_cam_open(&config, &camera, error, sizeof(error)) == TIDE_CAM_INVALID);
-    assert(!tide_cam_config_init(&config, v1_size));
-    assert(!tide_cam_open(&config, &camera, error, sizeof(error)));
-    tide_cam_close(camera);
-    /* The v2 buffer ends before auto_exposure; initialization must not touch
-     * its tail, and opening it must zero-extend the new field internally. */
-    config.auto_exposure = 0x12345678;
-    assert(!tide_cam_config_init(&config, offsetof(tide_cam_config, auto_exposure)));
-    assert(config.auto_exposure == 0x12345678);
-    assert(!tide_cam_open(&config, &camera, error, sizeof(error)));
-    tide_cam_close(camera);
-    camera = NULL;
     config.struct_size = sizeof(config) + 4;
     assert(tide_cam_open(&config, &camera, error, sizeof(error)) == TIDE_CAM_UNSUPPORTED);
     assert(!camera && !mock_active());
@@ -167,33 +154,6 @@ static void test_config_size(void)
     assert(tide_cam_open(&config, &camera, error, sizeof(error)) == TIDE_CAM_UNSUPPORTED);
     assert(!camera && !mock_active());
 }
-static void test_auto_exposure(void)
-{
-    tide_cam_config config;
-    assert(!tide_cam_config_init(&config, sizeof(config)));
-    config.auto_exposure = 2;
-    tide_cam *camera = NULL;
-    char error[256];
-    assert(tide_cam_open(&config, &camera, error, sizeof(error)) == TIDE_CAM_INVALID);
-    config.auto_exposure = 1;
-    assert(tide_cam_open(&config, &camera, error, sizeof(error)) == TIDE_CAM_UNSUPPORTED);
-    config.sync = TIDE_CAM_SYNC_SENSOR_MASTER;
-    config.master_camera_id = 1;
-    config.fps = (tide_cam_rate){50, 1};
-    config.exposure_max_us = 19000;
-    config.analog_gain_q10 = config.isp_gain_q10 = 1024;
-    assert(tide_cam_open(&config, &camera, error, sizeof(error)) == TIDE_CAM_UNSUPPORTED);
-    config.analog_gain_q10 = config.isp_gain_q10 = 0;
-    mock_reset();
-    assert(!tide_cam_open(&config, &camera, error, sizeof(error)));
-    mock_push(1);
-    const tide_cam_frame_set *frames;
-    assert(!tide_cam_acquire(camera, &frames, 1000));
-    assert(frames->fsin_timestamp_ns && frames->exposure_ns == 0);
-    assert(!tide_cam_release(camera, frames));
-    assert(!tide_cam_close(camera));
-}
-
 static void test_sensor_sync(void)
 {
     tide_cam_config config;
@@ -366,7 +326,6 @@ int main(void)
     test_config_size();
     test_free_run_rates();
     test_sensor_sync();
-    test_auto_exposure();
     test_latest_and_lease();
     test_fifo_drop_oldest();
     test_resolutions();

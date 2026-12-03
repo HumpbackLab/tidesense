@@ -79,6 +79,20 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(summary["imu_gap_events"], 0)
         self.assertEqual(len((self.root / "decoded/imu.csv").read_text().splitlines()), 31)
 
+    def test_automatic_exposure_stream_exports_fsin_and_imu(self):
+        source = self.root / "automatic.mjpg"
+        source.write_bytes(subprocess.check_output([str(self.executable), "50", "0"]))
+        output = self.root / "automatic"
+        summary = decode.decode(source, output, extract=True)
+        self.assertEqual(summary["frames"], 3)
+        self.assertEqual(summary["imu_samples"], 30)
+        meta = decode.metadata((output / "00000001.jpg").read_bytes())
+        self.assertEqual(meta["fsin_ns"], 1024000000)
+        self.assertEqual(meta["exposure_ns"], 0)
+        fixed_stream = subprocess.check_output([str(self.executable), "60", "0"])
+        with self.assertRaisesRegex(ValueError, "FSIN"):
+            decode.metadata(next(decode.iter_jpegs(io.BytesIO(fixed_stream))))
+
     def test_truncation_and_malformed_lengths(self):
         for data in (self.stream[:-1], b"\xff\xd8\xff\xef\x00\x01", b"not a JPEG"):
             with self.assertRaises(ValueError):

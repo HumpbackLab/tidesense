@@ -8,18 +8,13 @@
 #include <string.h>
 
 #define TIDE_CAM_CONFIG_V1_SIZE (offsetof(tide_cam_config, allow_partial) + sizeof(uint32_t))
-#define TIDE_CAM_CONFIG_V2_SIZE (offsetof(tide_cam_config, isp_gain_q10) + sizeof(uint32_t))
-#define TIDE_CAM_CONFIG_V3_SIZE (offsetof(tide_cam_config, auto_exposure) + sizeof(uint32_t))
-_Static_assert(offsetof(tide_cam_config, analog_gain_q10) == TIDE_CAM_CONFIG_V1_SIZE &&
-               offsetof(tide_cam_config, auto_exposure) == TIDE_CAM_CONFIG_V2_SIZE &&
-               sizeof(tide_cam_config) == TIDE_CAM_CONFIG_V3_SIZE,
-               "Add new config sizes explicitly and keep accepting v1/v2/v3");
+_Static_assert(sizeof(tide_cam_config) == TIDE_CAM_CONFIG_V1_SIZE,
+               "Add new config sizes explicitly and keep accepting v1");
 
 int tide_cam_config_size_status(size_t size)
 {
     if (size < TIDE_CAM_CONFIG_V1_SIZE) return TIDE_CAM_INVALID;
-    return size == TIDE_CAM_CONFIG_V1_SIZE || size == TIDE_CAM_CONFIG_V2_SIZE || size == TIDE_CAM_CONFIG_V3_SIZE
-        ? TIDE_CAM_OK : TIDE_CAM_UNSUPPORTED;
+    return size == TIDE_CAM_CONFIG_V1_SIZE ? TIDE_CAM_OK : TIDE_CAM_UNSUPPORTED;
 }
 
 static void message(char *error, uint32_t size, const char *value)

@@ -23,20 +23,32 @@ lm_queue() {
  cat "$lm_status"
 }
 
+lm_fit_phase() {
+ if [ -s "$lm_work/survey.bin" ] && [ -s "$lm_work/register.bin" ] &&
+    fit_phase_plan "$lm_work" "$lm_work/plan"; then
+  return 0
+ fi
+ # Keep the user's high-rate measurement for analysis and CSV export.
+ mkdir "$lm_work/relock" &&
+  fit_wide_phase "$lm_work/relock" "$lm_work/plan"
+}
+
 lm_restore() {
  [ "$lm_need_restore" = 1 ] || return 0
- [ ! -d "$state" ] || return 1
- if [ "$lm_locked" = 1 ]; then
-  if "$base/bin/tidesense_uvc" --fit-phase "$lm_work/survey.bin" "$lm_work/register.bin" "$lm_work/plan" &&
+ # A failed teardown may have stopped the producer but left the USB state behind.
+ [ ! -d "$state" ] || restore || return 1
+ if [ "$lm_wants_lock" = 1 ]; then
+  if [ "$lm_plan_ready" = 0 ] && lm_fit_phase; then lm_plan_ready=1; fi
+  if [ "$lm_plan_ready" = 1 ] &&
      "$base/run.sh" _profile-start "$lm_previous" 1 "$lm_work/plan"; then
    set_phase_result locked
    lm_restored_profile=$lm_previous-lock
   else
    # If the light changed, keep USB video available and report the fallback.
-   lm_restored_profile=400p40
-   [ "$lm_previous" != 400p50-ae ] || lm_restored_profile=400p50-ae
-   "$base/run.sh" _profile-start "$lm_restored_profile" 1 || return 1
-   set_phase_result fallback
+   lm_fallback=400p40
+   [ "$lm_previous" != 400p50-ae ] || lm_fallback=400p50-ae
+   start_phase_fallback "$lm_fallback" 1 "$lm_previous" || return 1
+   lm_restored_profile=$lm_fallback
   fi
  else
   "$base/run.sh" _profile-start "$lm_previous" "$lm_sync" || return 1
@@ -48,24 +60,28 @@ lm_restore() {
 lm_run() {
  lm_id=$1
  lm_work=$base/light-meter/$lm_id
- lm_previous= lm_sync=0 lm_locked=0 lm_need_restore=0 lm_restored_profile=
- lm_finished=0
+ lm_previous= lm_sync=0 lm_wants_lock=0 lm_need_restore=0 lm_restored_profile=
+ lm_finished=0 lm_plan_ready=0
  trap 'rc=$?; trap - EXIT; set +e
   if [ "$lm_finished" != 1 ]; then
-   lm_restore
-   lm_write failed failed measurement_or_restore_failed
+   lm_error=measurement_failed
+   lm_restore || lm_error=restore_failed
+   lm_write failed failed "$lm_error"
   fi
   rmdir "$switch"
   exit "$rc"' EXIT
  sleep 1
  if [ -d "$state" ]; then
-  [ -f "$state/ready" ] && read_pid || fail 'Wait for UVC startup to finish'
+  if read_pid; then [ -f "$state/ready" ] || fail 'Wait for UVC startup to finish'; fi
   lm_previous=$(cat "$state/mode")
   lm_sync=$(cat "$state/sensor_sync")
-  [ ! -f "$state/phase_lock" ] || lm_locked=1
+  if [ -f "$state/phase_lock" ] ||
+     { [ "$lm_previous" = 400p50-ae ] && [ -f "$state/phase-requested" ]; }; then
+   lm_wants_lock=1
+  fi
   lm_write running stopping
-  restore
   lm_need_restore=1
+  restore || fail 'Could not stop the original UVC profile'
  fi
  lm_write running capturing
  "$base/survey.sh" "$lm_work/survey.bin" 850 "$lm_work/register.bin" 400p50 --meter ||

@@ -142,7 +142,7 @@ int tide_backend_read(tide_cam_backend *b, tide_cam_frame_set *out, uint8_t *pix
     if (out->sync == TIDE_CAM_SYNC_SENSOR_MASTER) {
         out->fsin_sequence = out->sequence;
         out->fsin_timestamp_ns = out->timestamp_ns - 1000000;
-        out->exposure_ns = b->config.auto_exposure ? 0 : 500000;
+        out->exposure_ns = 500000;
     }
     for (uint32_t p = 0; p < 2; ++p) {
         if (!(available & (1u << p))) continue;

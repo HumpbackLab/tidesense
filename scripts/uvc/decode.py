@@ -108,7 +108,9 @@ def metadata(jpeg):
             raise ValueError("invalid legacy frame rate or flags")
         if version == 2:
             fsin_ns, exposure_ns, reserved = FSIN.unpack_from(payload, HEADER.size)
-            if camera_hz not in (25, 40, 50, 60, 180, 210) or not flags & 32 or not fsin_ns or not exposure_ns or reserved:
+            # The 50 fps AE profile keeps the FSIN timestamp and cannot report the per-frame shutter time.
+            if (camera_hz not in (25, 40, 50, 60, 180, 210) or not flags & 32 or
+                    not fsin_ns or (not exposure_ns and camera_hz != 50) or reserved):
                 raise ValueError("invalid FSIN timestamp/exposure/rate")
             sync = dict(fsin_ns=fsin_ns, exposure_ns=exposure_ns)
         samples = []
