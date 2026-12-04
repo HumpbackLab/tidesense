@@ -10,6 +10,8 @@ gadget=/tmp/usb/usb_gadget/cvitek
 func=$gadget/functions/uvc.tidesense
 config=$gadget/configs/c.1
 log=$base/uvc.log
+phase_result=/run/tidesense-uvc-phase.result
+switch=/run/tidesense-uvc-switch.lock
 vi_module=/mnt/system/ko/cv181x_vi.ko
 vi_sysfs=/sys/module/cv181x_vi
 fail() { echo "TideSense UVC: $*" >&2; exit 1; }
@@ -20,50 +22,80 @@ read_pid() {
  [ -r "/proc/$pid/comm" ] && [ "$(cat "/proc/$pid/comm")" = tidesense_uvc ]
 }
 remove_uvc() {
- [ -L "$config/uvc.tidesense" ] && rm "$config/uvc.tidesense"
+ [ ! -L "$config/uvc.tidesense" ] || rm "$config/uvc.tidesense" || return 1
  if [ -d "$func" ]; then
   for p in streaming/class/fs/h streaming/class/hs/h streaming/class/ss/h \
            control/class/fs/h control/class/ss/h streaming/header/h/m; do
-   [ ! -L "$func/$p" ] || rm "$func/$p"
+   [ ! -L "$func/$p" ] || rm "$func/$p" || return 1
   done
-  [ ! -d "$func/streaming/mjpeg/m/400p" ] || rmdir "$func/streaming/mjpeg/m/400p"
-  [ ! -d "$func/streaming/mjpeg/m" ] || rmdir "$func/streaming/mjpeg/m"
-  [ ! -d "$func/streaming/header/h" ] || rmdir "$func/streaming/header/h"
-  [ ! -d "$func/control/header/h" ] || rmdir "$func/control/header/h"
+  [ ! -d "$func/streaming/mjpeg/m/400p" ] || rmdir "$func/streaming/mjpeg/m/400p" || return 1
+  [ ! -d "$func/streaming/mjpeg/m" ] || rmdir "$func/streaming/mjpeg/m" || return 1
+  [ ! -d "$func/streaming/header/h" ] || rmdir "$func/streaming/header/h" || return 1
+  [ ! -d "$func/control/header/h" ] || rmdir "$func/control/header/h" || return 1
   rmdir "$func"
  fi
 }
-restore() {
+stop_producer() {
  if read_pid; then
-  kill "$pid"
-  n=0
+  kill "$pid" || return 1
+  stop_wait=0
   while kill -0 "$pid" 2>/dev/null; do
-   n=$((n+1)); [ "$n" -lt 15 ] || fail "capture process did not stop; inspect $log"
+   stop_wait=$((stop_wait+1)); [ "$stop_wait" -lt 15 ] || return 1
    sleep 1
   done
  fi
  [ ! -d "$state" ] || rm -f "$state/pid" "$state/ready"
- if [ -f "$state/switched" ] && [ -n "$(cat "$gadget/UDC")" ]; then echo '' > "$gadget/UDC"; fi
- remove_uvc
+}
+restore() {
+ stop_producer || { echo "TideSense UVC: capture process did not stop; inspect $log" >&2; return 1; }
+ if [ -f "$state/switched" ]; then
+  bound_udc=$(cat "$gadget/UDC") || return 1
+  [ -z "$bound_udc" ] || echo '' > "$gadget/UDC" || return 1
+ fi
+ remove_uvc || return 1
  if [ -f "$state/switched" ]; then
   for p in idProduct bDeviceClass bDeviceSubClass bDeviceProtocol; do
-   cat "$state/$p" > "$gadget/$p"
+   cat "$state/$p" > "$gadget/$p" || return 1
   done
-  cat "$state/product" > "$gadget/strings/0x409/product"
+  cat "$state/product" > "$gadget/strings/0x409/product" || return 1
   # Retain the inbox RNDIS6 match across both modes. Restoring the SDK's empty
   # sub-ID makes Windows discard the driver selected for the composite mode.
-  echo 5162001 > "$gadget/functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id"
-  cat "$state/UDC" > "$gadget/UDC"
-  ifconfig usb0 192.168.123.99 netmask 255.255.255.0 up
+  echo 5162001 > "$gadget/functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id" || return 1
+  cat "$state/UDC" > "$gadget/UDC" || return 1
+  ifconfig usb0 192.168.123.99 netmask 255.255.255.0 up || return 1
  fi
  if [ -f "$state/restore_vi" ]; then
-  if [ -d "$vi_sysfs" ]; then rmmod cv181x_vi || fail "cannot release front-end VI"; fi
-  insmod "$vi_module" || fail "cannot restore the ISP VI module"
+  [ ! -d "$vi_sysfs" ] || rmmod cv181x_vi || return 1
+  insmod "$vi_module" || return 1
  fi
  rm -rf "$state"
 }
+start_producer() {
+ producer_mode=$1; producer_sync=$2; producer_video=$3; producer_packet=$4
+ shift 4
+ phase_plan=
+ case "$producer_mode" in
+  400p50|400p50-ae) phase_plan=${1:-} ;;
+ esac
+ set -- --mode "$producer_mode" --ini "$base/sensor_cfg.ini" --device "$producer_video" \
+  --ready-file "$state/ready" --maxpacket "$producer_packet"
+ if [ "$producer_sync" = 1 ]; then
+  set -- "$@" --master right
+ fi
+ if [ -n "$phase_plan" ]; then set -- "$@" --phase-plan "$phase_plan"; fi
+ nohup "$base/bin/tidesense_uvc" "$@" </dev/null >>"$log" 2>&1 &
+ producer=$!
+ echo "$producer" > "$state/pid"
+ producer_wait=0
+ while [ ! -f "$state/ready" ]; do
+  kill -0 "$producer" 2>/dev/null || return 1
+  producer_wait=$((producer_wait+1)); [ "$producer_wait" -lt 15 ] || return 1
+  sleep 1
+ done
+}
 start_impl() {
  mode=$1
+ shift
  sensor_sync=${TIDESENSE_UVC_SENSOR_SYNC:-0}
  if [ "$mode" != 400p40 ]; then sensor_sync=1; fi
  mkdir "$state" || fail "already active or switching; use status/stop"
@@ -79,6 +111,10 @@ start_impl() {
 $descriptor
 EOF
  printf '%s\n' "$mode" > "$state/mode"
+ printf '%s\n' "$sensor_sync" > "$state/sensor_sync"
+ case "$mode" in
+  400p50|400p50-ae) if [ "$#" -gt 0 ]; then : > "$state/phase_lock"; fi ;;
+ esac
  fe_only=$(cat "$vi_sysfs/parameters/tidesense_fe_only" 2>/dev/null || :)
  maxpacket=3072
  case "$mode" in
@@ -109,11 +145,15 @@ EOF
  fi
  for p in idProduct bDeviceClass bDeviceSubClass bDeviceProtocol UDC; do cat "$gadget/$p" > "$state/$p"; done
  cat "$gadget/strings/0x409/product" > "$state/product"
- [ -s "$state/UDC" ] || fail "RNDIS gadget must already be bound"
+ if [ -z "$(cat "$state/UDC")" ]; then
+  [ -n "${TIDESENSE_BOOT_UDC:-}" ] || fail "RNDIS gadget must already be bound"
+  echo "$TIDESENSE_BOOT_UDC" > "$state/UDC"
+ fi
  touch "$state/saved"
  # Prepare and validate every attribute while RNDIS is still connected.
  mkdir "$func"
- # Keep RNDIS enumerated even if the video producer fails or restarts.
+ # Let the profile switch own USB binding. Stopping the producer must not
+ # disconnect RNDIS before the gadget has been restored or switched.
  echo 1 > "$func/keep_connected"
  echo "$usb_interval" > "$func/streaming_interval"
  echo "$maxpacket" > "$func/streaming_maxpacket"
@@ -140,7 +180,7 @@ EOF
  echo 0 > "$func/control/terminal/camera/default/bmControls"
  echo 0 > "$func/control/processing/default/bmControls"
  touch "$state/switched"
- echo '' > "$gadget/UDC"
+ if [ -n "$(cat "$gadget/UDC")" ]; then echo '' > "$gadget/UDC"; fi
  # Keep the existing RNDIS identity/driver and its host network configuration.
  echo 0xef > "$gadget/bDeviceClass"
  echo 2 > "$gadget/bDeviceSubClass"
@@ -156,43 +196,220 @@ EOF
   if [ "$(cat "$d/function_name")" = uvc.tidesense ]; then video=/dev/${d##*/}; fi
  done
  [ -n "$video" ] || fail "UVC output node missing"
- set -- --mode "$mode" --ini "$base/sensor_cfg.ini" --device "$video" \
-  --ready-file "$state/ready" --maxpacket "$maxpacket"
- if [ "$sensor_sync" = 1 ]; then set -- "$@" --master right; fi
- "$base/bin/tidesense_uvc" "$@" &
- producer=$!
- echo "$producer" > "$state/pid"
- n=0
- while [ ! -f "$state/ready" ]; do
-  kill -0 "$producer" 2>/dev/null || fail "capture exited; see $log"
-  n=$((n+1)); [ "$n" -lt 30 ] || fail "capture startup timeout"
-  sleep 1
- done
+ start_producer "$mode" "$sensor_sync" "$video" "$maxpacket" "$@" || fail "capture startup failed; see $log"
  echo "UVC $mode + RNDIS ready: $video, SSH 192.168.123.99; log $log"
  trap - EXIT
 }
+set_phase_result() {
+ printf '%s\n' "$1" > "$phase_result.tmp"
+ mv -f "$phase_result.tmp" "$phase_result"
+}
+
+fit_phase_plan() {
+ "$base/bin/tidesense_uvc" --fit-phase "$1/survey.bin" "$1/register.bin" "$2"
+}
+
+fit_wide_phase() {
+ echo "No lock from high-rate strip; retrying with full-frame survey" >&2
+ "$base/survey.sh" "$1/survey.bin" 850 "$1/register.bin" 400p50 --meter-wide &&
+  fit_phase_plan "$1" "$2"
+}
+
+start_phase_fallback() {
+ "$base/run.sh" _profile-start "$1" "$2" || return 1
+ # Keep the lock request separate from the active lock after a failed fit.
+ if [ "$3" = 400p50-ae ]; then : > "$state/phase-requested"; fi
+ set_phase_result fallback
+}
+
+queue_phase() {
+ [ -x "$base/survey.sh" ] || fail 'Phase survey helper is missing'
+ mkdir "$switch" 2>/dev/null || fail "switch already running"
+ trap 'rmdir "$switch"' EXIT
+ set_phase_result measuring
+ nohup "$base/run.sh" _phase-auto "${1:-400p50}" </dev/null >>"$log" 2>&1 &
+ trap - EXIT
+ echo '{"applying":true}'
+}
+
+phase_status() {
+ live_profile=
+ if [ -f "$state/ready" ] && read_pid; then
+  live_profile=$(cat "$state/mode")
+  case "$live_profile" in 400p40|400p50|400p50-ae|800p60|480p180|400p210) ;; *) live_profile= ;; esac
+  if [ -f "$state/phase_lock" ]; then live_profile=$live_profile-lock; fi
+ fi
+ phase_status=$(cat "$phase_result" 2>/dev/null || :)
+ case "$phase_status" in measuring|locked|fallback|failed) ;; *) phase_status=idle ;; esac
+ if [ "$phase_status" = locked ] && [ "$live_profile" != 400p50-lock ] && [ "$live_profile" != 400p50-ae-lock ]; then phase_status=idle; fi
+ printf '{"live_profile":"%s","phase_status":"%s"}\n' "$live_profile" "$phase_status"
+}
+
 case "${1:-status}" in
+ apply-auto)
+  [ "$#" -eq 1 ] || fail 'apply-auto takes no arguments'
+  mkdir "$switch" 2>/dev/null || fail 'USB switch or measurement is already running'
+  trap 'rmdir "$switch"' EXIT
+  set_phase_result measuring
+  nohup "$base/run.sh" _auto </dev/null >>"$log" 2>&1 &
+  trap - EXIT
+  echo '{"applying":true}'
+  ;;
+ _auto)
+  trap 'rc=$?; trap - EXIT
+   if [ "$(cat "$phase_result" 2>/dev/null)" = measuring ]; then set_phase_result failed; fi
+   rmdir "$switch"; exit "$rc"' EXIT
+  sleep 1
+  previous=400p40; previous_sync=1
+  if [ -d "$state" ]; then
+   previous=$(cat "$state/mode"); previous_sync=$(cat "$state/sensor_sync")
+   restore
+  fi
+  if (start_impl 400p50-ae); then
+   set_phase_result idle
+  else
+   (TIDESENSE_UVC_SENSOR_SYNC=$previous_sync; start_impl "$previous") || fail 'Automatic exposure and fallback failed'
+   set_phase_result fallback
+   fail 'Automatic exposure startup failed; previous profile restored'
+  fi
+  ;;
+ meter-light|meter-status|_meter-light)
+  [ -r "$base/light_meter.sh" ] || fail 'Optical metering helper is missing'
+  . "$base/light_meter.sh"
+  case "$1" in
+   meter-light) shift; lm_queue "$@" ;;
+   meter-status)
+    if [ -f "$lm_status" ]; then cat "$lm_status"; else echo '{"state":"idle"}'; fi
+    ;;
+   _meter-light) shift; lm_run "$@" ;;
+  esac
+  ;;
+ boot-capable) [ -x "$base/bin/tidesense_uvc" ] ;;
+ boot)
+  # Called after the SDK probes RNDIS and before its first UDC bind.
+  profile=${2:-}
+  case "$profile" in 400p50-ae|400p50-ae-lock) ;; *) exit 1 ;; esac
+  set -- /sys/class/udc/*
+  [ "$#" -eq 1 ] && [ -e "$1" ] || exit 1
+  TIDESENSE_BOOT_UDC=${1##*/}; export TIDESENSE_BOOT_UDC
+  export TIDESENSE_UVC_SENSOR_SYNC=1
+  ln -s "$gadget/functions/rndis.usb0" "$config/rndis.usb0"
+  if [ "$profile" = 400p50-ae-lock ]; then
+   mkdir "$switch" || fail "USB switch in progress"
+   set_phase_result measuring
+   "$base/run.sh" _phase-auto 400p50-ae
+  else
+   (start_impl "$profile")
+  fi
+  ;;
+ phase-status) phase_status ;;
+ apply-phase-ae)
+  [ "$#" -eq 1 ] || fail "apply-phase-ae takes no arguments"
+  queue_phase 400p50-ae
+  ;;
+ apply-phase)
+  [ "$#" -eq 1 ] || fail 'apply-phase takes no arguments'
+  queue_phase
+  ;;
+ _phase-auto)
+  phase_mode=${2:-400p50}
+  case "$phase_mode" in 400p50|400p50-ae) ;; *) fail "Invalid phase profile" ;; esac
+  work=
+  trap 'rc=$?; trap - EXIT; set +e
+   if [ "$(cat "$phase_result" 2>/dev/null)" = measuring ]; then set_phase_result failed; fi
+   if [ -n "$work" ]; then
+    if [ "$(cat "$phase_result" 2>/dev/null)" != locked ]; then
+     mkdir -p "$base/phase-last-failure"
+     for name in survey.bin survey.bin.status register.bin plan; do
+      rm -f "$base/phase-last-failure/$name"
+      [ ! -f "$work/$name" ] || cp "$work/$name" "$base/phase-last-failure/$name"
+     done
+     echo "Phase diagnostics: $base/phase-last-failure" >&2
+    fi
+    rm -f "$work"/survey.bin "$work"/survey.bin.status "$work"/register.bin "$work"/plan
+    rmdir "$work"
+   fi
+   rmdir "$switch"
+   exit "$rc"' EXIT
+  sleep 1
+  previous=400p40; previous_sync=1
+  if [ -d "$state" ]; then
+   if [ ! -f "$state/phase_lock" ]; then
+    previous=$(cat "$state/mode")
+    previous_sync=$(cat "$state/sensor_sync")
+   fi
+   restore
+  fi
+  [ "$phase_mode" != 400p50-ae ] || previous=400p50-ae
+  work=$(mktemp -d "$base/.phase-auto.XXXXXX")
+  retry_wide() {
+   [ -x "$base/bin/tidesense_phase_meter" ] && [ -s "$work/register.bin" ] || return 1
+   # The 32-row strip can miss illuminated parts of the scene.
+   rm -f "$work/survey.bin" "$work/survey.bin.status" "$work/register.bin" "$work/plan"
+   fit_wide_phase "$work" "$work/plan"
+  }
+  if { "$base/survey.sh" "$work/survey.bin" 850 "$work/register.bin" 400p50 --meter &&
+       fit_phase_plan "$work" "$work/plan" || retry_wide; } &&
+     "$base/run.sh" _profile-start "$phase_mode" 1 "$work/plan"; then
+   set_phase_result locked
+   echo "UVC $phase_mode phase lock active"
+  elif start_phase_fallback "$previous" "$previous_sync" "$phase_mode"; then
+   echo "Phase measurement failed; restored $previous" >&2
+  else
+   set_phase_result failed
+   fail 'Phase measurement and UVC fallback failed'
+  fi
+  ;;
+ _profile-start)
+  mode=$2
+  TIDESENSE_UVC_SENSOR_SYNC=$3
+  shift 3
+  (start_impl "$mode" "$@")
+  ;;
  start|stop)
   # USB re-enumeration drops SSH. Keep the entire switch/rollback detached.
   action=$1
   if [ "$action" = start ]; then
-   [ "$#" -le 2 ] || fail "Usage: run.sh start [400p40|800p60|480p180|400p210]"
+   if [ -f /run/tidesense-uvc-deferred ]; then
+    rm -f /run/tidesense-uvc-deferred
+    if "$base/run.sh" boot "${2:-}" >>"$log" 2>&1; then exit 0; fi
+    # Always restore SSH if camera initialization or phase fallback fails.
+    if [ -z "$(cat "$gadget/UDC")" ]; then /etc/run_usb.sh start; fi
+    ifconfig usb0 192.168.123.99 netmask 255.255.255.0 up
+    fail "boot capture failed; RNDIS restored; see $log"
+   fi
+   [ "$#" -le 3 ] || fail "Usage: run.sh start [MODE] [PHASE_PLAN]"
    [ ! -d "$state" ] || fail "already active; use status/stop"
-   set -- "$action" "${2:-400p40}"
+   if [ "${2:-}" = 400p50-ae-lock ]; then
+    queue_phase 400p50-ae
+    exit 0
+   fi
+   if [ "${2:-}" = 400p50-lock ]; then
+    [ "$#" -eq 2 ] || fail '400p50-lock measures its own phase plan'
+    queue_phase
+    exit 0
+   fi
+   if [ "$#" -eq 3 ]; then
+    case "$2" in 400p50) ;; *) fail 'Phase plan needs 400p50' ;; esac
+    [ -r "$3" ] || fail 'Phase plan is missing'
+   else
+    set -- "$action" "${2:-400p40}"
+   fi
    "$base/bin/tidesense_uvc" --describe "$2" >/dev/null || fail "unknown mode: $2"
   else
    [ "$#" -eq 1 ] || fail "stop takes no arguments"
   fi
-  mkdir /run/tidesense-uvc-switch.lock 2>/dev/null || fail "switch already running"
+  mkdir "$switch" 2>/dev/null || fail "switch already running"
   shift
   nohup "$base/run.sh" "_$action" "$@" </dev/null >>"$log" 2>&1 &
   echo "USB $action scheduled; connection may reconnect. Log: $log"
   ;;
  _start|_stop)
-  trap 'rmdir /run/tidesense-uvc-switch.lock' EXIT
+  trap 'rmdir "$switch"' EXIT
   if [ "$1" = _start ]; then
    # start_impl has a rollback trap; run in a subshell to retain this lock trap.
-   (start_impl "${2:-400p40}")
+   shift
+   (start_impl "$@")
   else
    [ -d "$state" ] || fail "UVC mode is not active"
    restore
@@ -201,7 +418,7 @@ case "${1:-status}" in
   ;;
  status)
   if read_pid; then echo "UVC process $pid; RNDIS 192.168.123.99"; else echo 'UVC process stopped'; fi
-  [ ! -d /run/tidesense-uvc-switch.lock ] || echo 'USB switch in progress'
+  [ ! -d "$switch" ] || echo 'USB switch in progress'
   [ ! -f "$state/ready" ] || echo "UVC ready: $(cat "$state/mode" 2>/dev/null || echo 400p40)"
   ;;
  capture)

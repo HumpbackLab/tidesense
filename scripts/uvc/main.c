@@ -7,12 +7,14 @@
 volatile sig_atomic_t ts_stopped;
 static void stop(int sig) { (void)sig; ts_stopped = 1; }
 static void usage(const char *program) {
- fprintf(stderr, "Usage: %s --ini SENSOR.ini [--device /dev/videoN | --capture OUTPUT.mjpg --frames N] [--mode 400p40|800p60|480p180|400p210] [--master left|right] [--quality 1..99] [--ready-file PATH] [--maxpacket 1024|2048|3072]\n", program);
+ fprintf(stderr, "Usage: %s --ini SENSOR.ini [--device /dev/videoN | --capture OUTPUT.mjpg --frames N] [--mode 400p40|400p50|400p50-ae|800p60|480p180|400p210] [--phase-plan FILE] [--phase-meter FILE] [--master left|right] [--quality 1..99] [--ready-file PATH] [--maxpacket 1024|2048|3072]\n", program);
 }
 static unsigned interval(const struct ts_mode *mode) {
  return (10000000U + mode->fps / 2) / mode->fps;
 }
 int main(int argc, char **argv) {
+ if (argc == 5 && !strcmp(argv[1], "--fit-phase"))
+  return ts_phase_fit_files(argv[2], argv[3], argv[4]) ? 1 : 0;
  if (argc == 3 && !strcmp(argv[1], "--describe")) {
   const struct ts_mode *mode = ts_mode_find(argv[2]);
   if (!mode) { usage(argv[0]); return 2; }
@@ -25,7 +27,7 @@ int main(int argc, char **argv) {
  src->imu.fd = -1;
  src->master_camera_id = 1;
  src->mode = ts_mode_find("400p40");
- const char *device = NULL, *capture = NULL, *ready = NULL;
+ const char *device = NULL, *capture = NULL, *ready = NULL, *phase_plan = NULL;
  unsigned frames = 0, maxpacket = 3072;
  int master_selected = 0;
  for (int i = 1; i < argc; ++i) {
@@ -35,6 +37,8 @@ int main(int argc, char **argv) {
   else if (!strcmp(key, "--mode")) src->mode = ts_mode_find(v);
   else if (!strcmp(key, "--device")) device = v;
   else if (!strcmp(key, "--capture")) capture = v;
+  else if (!strcmp(key, "--phase-plan")) phase_plan = v;
+  else if (!strcmp(key, "--phase-meter")) src->phase_meter_path = v;
   else if (!strcmp(key, "--ready-file")) ready = v;
   else if (!strcmp(key, "--master") && (!strcmp(v, "left") || !strcmp(v, "right"))) {
    src->master_camera_id = (unsigned)!strcmp(v, "right");
@@ -44,6 +48,7 @@ int main(int argc, char **argv) {
    char *end; unsigned long n = strtoul(v, &end, 10);
    if (!*v || *end || n > 10000000) { usage(argv[0]); free(src); return 2; }
    if (!strcmp(key, "--quality") && n >= 1 && n <= 99) src->quality = n;
+   else if (!strcmp(key, "--exposure-us") && n >= 50 && n <= 19000) src->exposure_us = n;
    else if (!strcmp(key, "--frames") && n > 0) frames = n;
    else if (!strcmp(key, "--maxpacket") && (n == 1024 || n == 2048 || n == 3072)) maxpacket = n;
    else { usage(argv[0]); free(src); return 2; }
@@ -55,6 +60,21 @@ int main(int argc, char **argv) {
   usage(argv[0]); free(src); return 2;
  }
  src->sensor_sync = master_selected || src->mode->fps != 40;
+ if (src->exposure_us && strcmp(src->mode->name, "400p50")) {
+  fprintf(stderr, "--exposure-us is reserved for fixed 400p50 validation captures.\n");
+  free(src); return 2;
+ }
+ int phase_profile = !strcmp(src->mode->name, "400p50") || !strcmp(src->mode->name, "400p50-ae");
+ if (src->phase_meter_path && (!capture || (src->mode->fps != 210 && src->mode->fps != 50) || phase_plan)) {
+  fprintf(stderr, "Phase metering requires a 210 or 50 fps file capture.\n");
+  free(src);
+  return 2;
+ }
+ if (phase_plan && (!phase_profile || ts_phase_load(phase_plan, &src->phase, 120000000000ULL, ts_now()))) {
+  fprintf(stderr, "Phase lock needs a fresh same-boot plan and a fixed or automatic 400p50 profile.\n");
+  free(src);
+  return 2;
+ }
  setvbuf(stdout, NULL, _IONBF, 0);
  if (!src->quality) src->quality = src->mode->quality;
  struct sigaction sa = {0}; sa.sa_handler = stop;

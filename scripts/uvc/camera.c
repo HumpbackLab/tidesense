@@ -13,6 +13,7 @@
 #include "tide_cam.h"
 #include "ov9281_cmos_ex.h"
 #include "../schurvins/ov9281_isp.h"
+#include "stereo_exposure.h"
 
 static SAMPLE_VI_CONFIG_S vi;
 static tide_cam *camera;
@@ -86,6 +87,10 @@ static int sensor_init(const struct ts_source *src) {
  config.sync = TIDE_CAM_SYNC_SENSOR_MASTER;
  config.master_camera_id = src->master_camera_id;
  config.fps = (tide_cam_rate){src->mode->fps, 1};
+ if (src->exposure_us) config.exposure_max_us = src->exposure_us;
+ bool auto_exposure = !strcmp(src->mode->name, "400p50-ae");
+ if (src->mode->fps == 50)
+  ts_stereo_exposure_setup(src->master_camera_id, auto_exposure);
  /* Buffer encoder scheduling jitter. After a missed input, publish the
   * next matched pair with its original FSIN sequence. */
  config.queue = TIDE_CAM_FIFO_DROP_OLDEST;
@@ -93,6 +98,9 @@ static int sensor_init(const struct ts_source *src) {
  char error[256];
  rc = tide_cam_open(&config, &camera, error, sizeof(error));
  if (rc) fprintf(stderr, "uvc: tide_cam open failed (%s): %s\n", tide_cam_status_string(rc), error);
+ if (!rc && auto_exposure)
+  fprintf(stderr, "uvc: shared stereo automatic shutter and analog gain, master=%u\n",
+          src->master_camera_id);
  return rc;
 }
 static int encoder_init(const struct ts_source *src) {
@@ -185,12 +193,70 @@ static void camera_failure(struct ts_source *src) {
   atomic_store(&src->error, 1);
  }
 }
+struct phase_clock {
+ uint64_t first_edge, first_sequence;
+ unsigned center_lines, row_ns, last_lines, updates;
+};
+
+static int follow_phase(struct ts_source *src, struct phase_clock *clock,
+                        uint64_t edge, uint64_t sequence) {
+ if (!clock->first_edge) {
+  clock->first_edge = edge;
+  clock->first_sequence = sequence;
+  return 0;
+ }
+ uint64_t elapsed_frames = sequence - clock->first_sequence;
+ if (elapsed_frames < 24 || elapsed_frames % 4) return 0;
+ unsigned master = src->master_camera_id;
+ if (!clock->center_lines) {
+  int high = ov9281_read_register(master, 0x380e);
+  int low = ov9281_read_register(master, 0x380f);
+  if (high < 0 || low < 0) return -1;
+  unsigned lines = (unsigned)(high << 8 | low);
+  if (lines < 300) return -1;
+  uint64_t divisor = elapsed_frames * lines;
+  clock->row_ns = (edge - clock->first_edge + divisor / 2) / divisor;
+  if (clock->row_ns < 5000 || clock->row_ns > 30000) return -1;
+  uint64_t frame_interval = src->phase.light_period_ns * (100 / src->mode->fps);
+  clock->center_lines = (frame_interval + clock->row_ns / 2) / clock->row_ns;
+  if ((clock->center_lines >> 8) != (lines >> 8) ||
+      clock->center_lines + lines / 25 < lines || clock->center_lines > lines + lines / 25)
+   return -1;
+  clock->last_lines = lines;
+  fprintf(stderr, "uvc: phase trim baseline vts=%u target=%u row_ns=%u\n",
+          lines, clock->center_lines, clock->row_ns);
+ }
+ int64_t error = ts_phase_error(&src->phase, edge);
+ unsigned next = ts_phase_frame_lines(clock->center_lines, clock->row_ns, error);
+ if (next != clock->last_lines) {
+  /* Schedule both frame lengths through the ISP's normal sensor-write queue. */
+  AE_SENSOR_EXP_FUNC_S callbacks = {0};
+  AE_SENSOR_DEFAULT_S defaults = {0};
+  if (stSnsOv9281_Obj.pfnExpAeCb(&callbacks) || !callbacks.pfn_cmos_fps_set) return -1;
+  const OV9281_MODE_S *mode = ov9281_get_mode(master);
+  CVI_FLOAT fps = mode->u32VtsDef * mode->f32MaxFps / (next + 0.25f);
+  if (callbacks.pfn_cmos_fps_set(1U - master, fps, &defaults) ||
+      callbacks.pfn_cmos_fps_set(master, fps, &defaults)) return -1;
+  clock->last_lines = next;
+ }
+ if (clock->updates++ == 0 || clock->updates % 20 == 0)
+  fprintf(stderr, "uvc: phase trim error_ns=%lld vts=%u\n", (long long)error, next);
+ return 0;
+}
+
 static void *sensor_worker(void *arg) {
  struct ts_source *src = arg;
  struct ts_frame *out = calloc(1, sizeof(*out));
  if (!out) { camera_failure(src); return NULL; }
  uint64_t previous = 0, captured = 0, first = 0, start_ready = 0;
  unsigned consecutive = 0;
+ struct phase_clock phase = {0};
+ bool auto_exposure = !strcmp(src->mode->name, "400p50-ae");
+ FILE *meter = NULL;
+ if (src->phase_meter_path) {
+  meter = fopen(src->phase_meter_path, "wb");
+  if (!meter) { perror(src->phase_meter_path); goto fail; }
+ }
  while (!atomic_load(&src->quit) && !ts_stopped && !atomic_load(&src->imu.error)) {
   const tide_cam_frame_set *pair;
   int rc = tide_cam_acquire(camera, &pair, 200);
@@ -210,13 +276,29 @@ static void *sensor_worker(void *arg) {
   }
   out->seq = pair->fsin_sequence;
   out->fsin_ns = pair->fsin_timestamp_ns;
-  out->exposure_ns = pair->exposure_ns;
+  /* tide_cam measures the initial fixed shutter. AE changes it after startup. */
+  out->exposure_ns = auto_exposure ? 0 : pair->exposure_ns;
   out->left_ns = pair->frames[0].timestamp_ns;
   out->right_ns = pair->frames[1].timestamp_ns;
   out->left_ref = pair->frames[0].sensor_sequence;
   out->right_ref = pair->frames[1].sensor_sequence;
   out->fps = src->mode->fps;
+  if (meter) {
+   struct ts_phase_sample sample = { .stamp_ns = pair->fsin_timestamp_ns };
+   for (unsigned eye = 0; eye < 2; ++eye)
+    ts_phase_meter(&sample, eye, pair->frames[eye].data, pair->frames[eye].stride);
+   if (fwrite(&sample, sizeof(sample), 1, meter) != 1) {
+    tide_cam_release(camera, pair);
+    goto fail;
+   }
+  }
   if (tide_cam_release(camera, pair)) goto fail;
+  if (auto_exposure && !captured && ts_stereo_exposure_start()) goto fail;
+  if (src->phase.light_period_ns && atomic_load(&src->ready) &&
+      follow_phase(src, &phase, out->fsin_ns, out->seq)) {
+   fprintf(stderr, "uvc: FSIN phase trim failed\n");
+   goto fail;
+  }
   if (previous && out->seq <= previous) goto fail;
   if (previous && out->seq > previous + 1) out->pair_drops += out->seq - previous - 1;
   if (out->seq == previous + 1 && consecutive) {
@@ -235,15 +317,24 @@ static void *sensor_worker(void *arg) {
     atomic_store(&src->ready, 1);
   }
   if (!first) first = out->fsin_ns;
-  if (++captured == 1 || captured % 400 == 0)
-   fprintf(stderr, "uvc: captured=%llu fps=%.3f JPEG=%zu pair_drops=%llu\n",
+  if (++captured == 1 || captured % 400 == 0) {
+   fprintf(stderr, "uvc: captured=%llu fps=%.3f JPEG=%zu pair_drops=%llu exposure_ns=%llu\n",
            (unsigned long long)captured,
            out->fsin_ns > first ? (captured - 1) * 1e9 / (out->fsin_ns - first) : 0,
-           out->size, (unsigned long long)out->pair_drops);
+           out->size, (unsigned long long)out->pair_drops, (unsigned long long)out->exposure_ns);
+  }
+  if (auto_exposure && (captured == 1 || captured % 100 == 0)) {
+   ISP_EXP_INFO_S info;
+   if (!CVI_ISP_QueryExposureInfo(src->master_camera_id, &info))
+    fprintf(stderr, "uvc: stereo AE time_us=%u analog_q10=%u isp_q10=%u mean=%u\n",
+            info.u32ExpTime, info.u32AGain, info.u32ISPDGain, info.u8AveLum);
+  }
  }
+ if (meter && fclose(meter)) camera_failure(src);
  free(out);
  return NULL;
 fail:
+ if (meter) fclose(meter);
  camera_failure(src);
  free(out);
  return NULL;
