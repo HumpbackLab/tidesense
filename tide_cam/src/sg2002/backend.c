@@ -398,6 +398,10 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
             ini.u8HwSync[p] = (uint32_t)p == config->master_camera_id ?
                 OV9281_SYNC_MASTER : OV9281_SYNC_SLAVE;
         memcpy(ini.as16LaneId[p], lanes[p], sizeof(lanes[p]));
+        /* RX0 produces scrambled rows with both data lanes in the high-rate
+         * RAW8 modes. Keep its clock and D0, as on the working right eye. */
+        if (raw8 && p == 0)
+            ini.as16LaneId[p][2] = -1;
     }
 #define TRY(call) do { int ret_ = (call); if (ret_) { status = sdk_error(error, #call, ret_); goto fail; } } while (0)
     TRY(CVI_VI_SetDevNum(2));
