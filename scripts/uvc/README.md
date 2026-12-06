@@ -27,7 +27,10 @@ TideSense 可选的开机 UVC 档位均由右目输出 FSIN，左目跟随，默
 `events/in_count0_change_rising_en`，将共用的 SG2002 引脚切到输入，并记录同步边沿。
 连续档启动时须收到连续配对的双目帧，失败时 `run.sh` 回滚 USB 配置。
 两个 RAW8 档需要 SDK 的 `osdrv` 编译出的 VI 模块。启动脚本在 VI 空闲时重新加载模块
-并传入 `tidesense_fe_only=1`，停止后恢复 ISP 路径。USB 端点使用 1024 字节。
+并传入 `tidesense_fe_only=1`，停止后恢复 ISP 路径。RAW8 下两目各使用一条 MIPI 数据 lane。
+USB 端点使用 1024 字节。
+180 和 210 fps 档启动时读取相机设置里的最大曝光时间，把它作为固定曝光的上限。
+实际曝光按传感器行时间向下取整，并受档位限制（分别约 5.31 和 4.53 ms）。
 
 ## 构建与部署
 

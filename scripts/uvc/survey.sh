@@ -94,7 +94,8 @@ if [ -n "$meter" ]; then
  "$base/bin/tidesense_uvc" --mode "$registration_mode" --master right --ini "$base/sensor_cfg.ini" \
   --capture /dev/null --frames 320 --phase-meter "$registration"
 else
- "$base/run.sh" capture "$out" "$frames" 400p210
+ "$base/bin/tidesense_uvc" --mode 400p210 --master right --ini "$base/sensor_cfg.ini" \
+  --capture "$out" --frames "$frames" --exposure-us 500
  if [ -n "$registration" ]; then
   restore_vi || fail 'Cannot return VI to ISP mode'
   "$base/run.sh" capture "$registration" 320 "$registration_mode"
