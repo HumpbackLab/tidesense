@@ -90,6 +90,12 @@ int tide_raw_copy(const tide_raw_capture *raw, VI_PIPE pipe, const VIDEO_FRAME_S
 
 int main(void)
 {
+    const OV9281_MODE_S mode_210 = {.u32HtsDef = 728, .u32VtsDef = 523};
+    const OV9281_MODE_S mode_180 = {.u32HtsDef = 800, .u32VtsDef = 556};
+    assert(raw8_exposure_lines(&mode_210, 500, 1000000000ULL / 210) == 54);
+    assert(raw8_exposure_lines(&mode_210, 2000, 1000000000ULL / 210) == 219);
+    assert(raw8_exposure_lines(&mode_210, 50000, 1000000000ULL / 210) == 498);
+    assert(raw8_exposure_lines(&mode_180, 50000, 1000000000ULL / 180) == 531);
     assert(ov9281_invert(1) == CVI_SUCCESS);
     assert(orientation[1][0] == 0x64 && orientation[1][1] == 0x05);
     assert(orientation[0][0] == 0x40 && orientation[0][1] == 0x00);

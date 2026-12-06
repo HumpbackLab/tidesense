@@ -86,8 +86,10 @@ static int sensor_init(const struct ts_source *src, tide_cam_config config) {
  config.sync = TIDE_CAM_SYNC_SENSOR_MASTER;
  config.master_camera_id = src->master_camera_id;
  config.fps = (tide_cam_rate){src->mode->fps, 1};
- /* UVC profiles select their own shutter for fixed exposure and phase lock. */
- config.exposure_max_us = src->exposure_us ? src->exposure_us : TIDE_CAM_DEFAULT_EXPOSURE_MAX_US;
+ if (src->exposure_us)
+  config.exposure_max_us = src->exposure_us;
+ else if (src->mode->fps <= 60 || src->phase_meter_path)
+  config.exposure_max_us = TIDE_CAM_DEFAULT_EXPOSURE_MAX_US;
  bool auto_exposure = !strcmp(src->mode->name, "400p50-ae");
  if (src->mode->fps == 50)
   ts_stereo_exposure_setup(src->master_camera_id, auto_exposure);

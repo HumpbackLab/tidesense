@@ -60,8 +60,8 @@ int main(int argc, char **argv) {
   usage(argv[0]); free(src); return 2;
  }
  src->sensor_sync = master_selected || src->mode->fps != 40;
- if (src->exposure_us && strcmp(src->mode->name, "400p50")) {
-  fprintf(stderr, "--exposure-us is reserved for fixed 400p50 validation captures.\n");
+ if (src->exposure_us && strcmp(src->mode->name, "400p50") && !(capture && src->mode->fps > 60)) {
+  fprintf(stderr, "--exposure-us is supported in fixed 400p50 mode and high-rate file captures.\n");
   free(src); return 2;
  }
  int phase_profile = !strcmp(src->mode->name, "400p50") || !strcmp(src->mode->name, "400p50-ae");
