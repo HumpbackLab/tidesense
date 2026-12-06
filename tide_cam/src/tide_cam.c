@@ -94,7 +94,6 @@ static int validate(const tide_cam_config *c, const tide_cam_caps *caps)
     if (c->allow_partial > 1 || (c->allow_partial && c->jpeg_quality) || c->buffer_count < 3 ||
         c->buffer_count > 64 || !c->mode.width || !c->mode.height ||
         !c->exposure_max_us || c->jpeg_quality > 99 ||
-        c->left_inverted > 1 || c->right_inverted > 1 ||
         (c->queue != TIDE_CAM_LATEST && c->queue != TIDE_CAM_FIFO &&
          c->queue != TIDE_CAM_FIFO_DROP_OLDEST))
         return TIDE_CAM_INVALID;
@@ -103,6 +102,7 @@ static int validate(const tide_cam_config *c, const tide_cam_caps *caps)
         return TIDE_CAM_UNSUPPORTED;
     if (!caps->camera_count || caps->camera_count > TIDE_CAM_MAX_CAMERAS)
         return TIDE_CAM_UNSUPPORTED;
+    if (c->inverted_cameras >> caps->camera_count) return TIDE_CAM_INVALID;
     if (!(caps->sync_modes & (1u << c->sync))) return TIDE_CAM_UNSUPPORTED;
     if (c->sync != TIDE_CAM_SYNC_SENSOR_MASTER && c->master_camera_id != TIDE_CAM_MASTER_UNSPECIFIED)
         return TIDE_CAM_INVALID;

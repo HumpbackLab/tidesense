@@ -79,7 +79,7 @@ typedef struct {
     /* Preview only: deliver available cameras independently. Default 0 requires
      * a complete stereo pair. Incompatible with direct VI JPEG encoding. */
     uint32_t allow_partial;
-    uint32_t left_inverted, right_inverted; /* 0=normal, 1=sensor readout rotated 180°. */
+    uint32_t inverted_cameras; /* Bit (1u << camera_id) selects 180° rotation. Default 0. */
 } tide_cam_config;
 
 typedef struct {

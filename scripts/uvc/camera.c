@@ -70,9 +70,8 @@ static int legacy_init(struct ts_source *src, const tide_cam_config *config) {
  TRY(SAMPLE_COMM_SYS_Init(&vb)); sys_ready = 1;
  /* Set before calling init so partial VI/ISP initialization is unwound. */
  vi_ready = 1; TRY(SAMPLE_PLAT_VI_INIT(&vi));
- if (config->left_inverted) TRY(ov9281_invert(0));
- if (config->right_inverted) TRY(ov9281_invert(1));
  for (int p = 0; p < 2; ++p) {
+  if (config->inverted_cameras & (1u << p)) TRY(ov9281_invert(p));
   TRY(ov9281_isp_profile(p, 0, 0));
   ISP_PUB_ATTR_S pub; TRY(CVI_ISP_GetPubAttr(p, &pub));
   if (pub.f32FrameRate != mode->fps) {

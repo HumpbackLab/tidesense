@@ -7,7 +7,7 @@
 #include <string.h>
 
 #define TIDE_CAM_CONFIG_V1_SIZE (offsetof(tide_cam_config, allow_partial) + sizeof(uint32_t))
-#define TIDE_CAM_CONFIG_V2_SIZE (offsetof(tide_cam_config, right_inverted) + sizeof(uint32_t))
+#define TIDE_CAM_CONFIG_V2_SIZE (offsetof(tide_cam_config, inverted_cameras) + sizeof(uint32_t))
 _Static_assert(sizeof(tide_cam_config) == TIDE_CAM_CONFIG_V2_SIZE,
                "Add new config sizes explicitly and keep accepting older versions");
 
@@ -108,15 +108,13 @@ int tide_cam_config_load_file(const char *path, tide_cam_config *config,
                      path, number);
         return status;
     }
-    if (config->struct_size == TIDE_CAM_CONFIG_V1_SIZE && (left_inverted || right_inverted)) {
+    uint32_t inverted_cameras = left_inverted | (right_inverted << 1);
+    if (config->struct_size == TIDE_CAM_CONFIG_V1_SIZE && inverted_cameras) {
         message(error, error_size, "Camera inversion requires a newer tide_cam_config");
         return TIDE_CAM_UNSUPPORTED;
     }
     config->exposure_max_us = exposure_max_us;
-    if (config->struct_size == TIDE_CAM_CONFIG_V2_SIZE) {
-        config->left_inverted = left_inverted;
-        config->right_inverted = right_inverted;
-    }
+    if (config->struct_size == TIDE_CAM_CONFIG_V2_SIZE) config->inverted_cameras = inverted_cameras;
     message(error, error_size, "");
     return TIDE_CAM_OK;
 }
