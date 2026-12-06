@@ -3,6 +3,7 @@
 #include "sample_comm.h"
 #include "ov9281_cmos_ex.h"
 #include "ov9281_isp.h"
+#include "ov9281_orientation.h"
 #include "jpeg.h"
 #include "raw.h"
 #include <errno.h>
@@ -422,6 +423,9 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
      * Unlike SAMPLE_PLAT_SYS_INIT, these calls do not install signal handlers. */
     TRY(SAMPLE_PLAT_VI_INIT(&b->vi));
     b->vi_ready = 1;
+    /* Pipe IDs follow board order even when the sync master changes. */
+    for (uint32_t p = 0; p < caps.camera_count; ++p)
+        if (config->inverted_cameras & (1u << p)) TRY(ov9281_invert(p));
     for (int p = 0; p < 2 && !raw8; ++p) {
         /* The SDK names the 480/800 modes after their 60 fps maximum. Set
          * the requested sensor/AE cadence before arming FSIN or publishing

@@ -196,6 +196,10 @@ int status = tide_cam_open(&config, &camera, error, sizeof(error));
 新库读取已发布的结构体版本并为缺少的字段使用默认值。
 旧库收到无法识别的较大结构体时返回 `TIDE_CAM_UNSUPPORTED`。
 
+`config.inverted_cameras` 按相机 ID 选择倒置，`1u << camera_id` 表示把对应相机
+旋转 180°。单目使用 bit 0，默认值为 `0`。设备配置文件的 `left_inverted` 和
+`right_inverted` 由 `tide_cam_config_load_file()` 分别映射到 bit 0 和 bit 1。
+
 传感器主同步的 `tide_cam_stop()` 停止采集，SDK 系统资源保留到
 `tide_cam_close()`。如果调用方使用 SDK 编码器，先释放自己的编码器和缓冲。
 

@@ -5,6 +5,7 @@
 static unsigned available = 3, calls[2], releases[2], native_held[2], sequence[2];
 static int delayed_camera = -1;
 static uint8_t image[2][640 * 400];
+static int orientation[2][2] = {{0x40, 0x00}, {0x60, 0x01}};
 
 CVI_S32 CVI_VI_GetChnFrame(VI_PIPE pipe, VI_CHN channel, VIDEO_FRAME_INFO_S *frame, CVI_S32 timeout)
 {
@@ -51,7 +52,16 @@ CVI_S32 CVI_ISP_GetPubAttr(VI_PIPE pipe, ISP_PUB_ATTR_S *attr)
 CVI_S32 CVI_ISP_SetPubAttr(VI_PIPE pipe, const ISP_PUB_ATTR_S *attr)
 { (void)pipe; (void)attr; return 0; }
 int ov9281_read_register(VI_PIPE pipe, int addr)
-{ (void)pipe; return addr == 0x3502 ? 0x20 : 0; }
+{
+    if (addr == 0x3820 || addr == 0x3821) return orientation[pipe][addr - 0x3820];
+    return addr == 0x3502 ? 0x20 : 0;
+}
+int ov9281_write_register(VI_PIPE pipe, int addr, int data)
+{
+    assert(addr == 0x3820 || addr == 0x3821);
+    orientation[pipe][addr - 0x3820] = data;
+    return CVI_SUCCESS;
+}
 const OV9281_MODE_S *ov9281_get_mode(VI_PIPE pipe)
 {
     (void)pipe;
@@ -80,6 +90,12 @@ int tide_raw_copy(const tide_raw_capture *raw, VI_PIPE pipe, const VIDEO_FRAME_S
 
 int main(void)
 {
+    assert(ov9281_invert(1) == CVI_SUCCESS);
+    assert(orientation[1][0] == 0x64 && orientation[1][1] == 0x05);
+    assert(orientation[0][0] == 0x40 && orientation[0][1] == 0x00);
+    orientation[0][1] = -EIO;
+    assert(ov9281_invert(0) == CVI_FAILURE && orientation[0][0] == 0x40);
+
     tide_cam_backend backend = {0};
     backend.config.mode = (tide_cam_mode){640, 400, TIDE_CAM_MONO8};
     backend.config.sync = TIDE_CAM_SYNC_HARDWARE;

@@ -102,6 +102,7 @@ static int validate(const tide_cam_config *c, const tide_cam_caps *caps)
         return TIDE_CAM_UNSUPPORTED;
     if (!caps->camera_count || caps->camera_count > TIDE_CAM_MAX_CAMERAS)
         return TIDE_CAM_UNSUPPORTED;
+    if (c->inverted_cameras >> caps->camera_count) return TIDE_CAM_INVALID;
     if (!(caps->sync_modes & (1u << c->sync))) return TIDE_CAM_UNSUPPORTED;
     if (c->sync != TIDE_CAM_SYNC_SENSOR_MASTER && c->master_camera_id != TIDE_CAM_MASTER_UNSPECIFIED)
         return TIDE_CAM_INVALID;
