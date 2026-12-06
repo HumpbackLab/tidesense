@@ -12,6 +12,7 @@
 #include "cvi_venc.h"
 #include "tide_cam.h"
 #include "ov9281_cmos_ex.h"
+#include "../../tide_cam/src/sg2002/ov9281_orientation.h"
 #include "../schurvins/ov9281_isp.h"
 #include "stereo_exposure.h"
 
@@ -42,7 +43,7 @@ static int lock_camera(void) {
  return 0;
 }
 
-static int legacy_init(struct ts_source *src) {
+static int legacy_init(struct ts_source *src, const tide_cam_config *config) {
  const struct ts_mode *mode = src->mode;
  unsigned width = mode->width, height = mode->height;
  isp_fps = mode->fps;
@@ -69,6 +70,8 @@ static int legacy_init(struct ts_source *src) {
  TRY(SAMPLE_COMM_SYS_Init(&vb)); sys_ready = 1;
  /* Set before calling init so partial VI/ISP initialization is unwound. */
  vi_ready = 1; TRY(SAMPLE_PLAT_VI_INIT(&vi));
+ if (config->left_inverted) TRY(ov9281_invert(0));
+ if (config->right_inverted) TRY(ov9281_invert(1));
  for (int p = 0; p < 2; ++p) {
   TRY(ov9281_isp_profile(p, 0, 0));
   ISP_PUB_ATTR_S pub; TRY(CVI_ISP_GetPubAttr(p, &pub));
@@ -78,16 +81,14 @@ static int legacy_init(struct ts_source *src) {
  }
  return 0;
 }
-static int sensor_init(const struct ts_source *src) {
- tide_cam_config config;
- int rc = tide_cam_config_init(&config, sizeof(config));
- if (rc) return rc;
+static int sensor_init(const struct ts_source *src, tide_cam_config config) {
  config.mode.width = src->mode->width;
  config.mode.height = src->mode->height;
  config.sync = TIDE_CAM_SYNC_SENSOR_MASTER;
  config.master_camera_id = src->master_camera_id;
  config.fps = (tide_cam_rate){src->mode->fps, 1};
- if (src->exposure_us) config.exposure_max_us = src->exposure_us;
+ /* UVC profiles select their own shutter for fixed exposure and phase lock. */
+ config.exposure_max_us = src->exposure_us ? src->exposure_us : TIDE_CAM_DEFAULT_EXPOSURE_MAX_US;
  bool auto_exposure = !strcmp(src->mode->name, "400p50-ae");
  if (src->mode->fps == 50)
   ts_stereo_exposure_setup(src->master_camera_id, auto_exposure);
@@ -96,7 +97,7 @@ static int sensor_init(const struct ts_source *src) {
  config.queue = TIDE_CAM_FIFO_DROP_OLDEST;
  config.buffer_count = 8;
  char error[256];
- rc = tide_cam_open(&config, &camera, error, sizeof(error));
+ int rc = tide_cam_open(&config, &camera, error, sizeof(error));
  if (rc) fprintf(stderr, "uvc: tide_cam open failed (%s): %s\n", tide_cam_status_string(rc), error);
  if (!rc && auto_exposure)
   fprintf(stderr, "uvc: shared stereo automatic shutter and analog gain, master=%u\n",
@@ -416,11 +417,21 @@ done:
 }
 int ts_source_open(struct ts_source *src) {
  pthread_mutex_init(&src->lock, NULL);
+ tide_cam_config config;
+ TRY(tide_cam_config_init(&config, sizeof(config)));
+ const char *path = getenv("TIDE_CAM_CONFIG_PATH");
+ if (!path || !*path) path = "/mnt/data/tide-configurator/camera.conf";
+ char error[256];
+ int status = tide_cam_config_load_file(path, &config, error, sizeof(error));
+ if (status != TIDE_CAM_OK && status != TIDE_CAM_NOT_FOUND) {
+  fprintf(stderr, "uvc: cannot load camera settings: %s\n", error);
+  return -1;
+ }
  int continuous = src->sensor_sync;
  if (continuous) {
-  if (sensor_init(src) || ts_imu_open(&src->imu)) return -1;
+  if (sensor_init(src, config) || ts_imu_open(&src->imu)) return -1;
  } else {
-  if (lock_camera() || ts_imu_open(&src->imu) || legacy_init(src)) return -1;
+  if (lock_camera() || ts_imu_open(&src->imu) || legacy_init(src, &config)) return -1;
   if (ts_setting(&src->imu, "fsin_enable", "1")) return -1;
   src->imu.fsin_started = 1;
  }

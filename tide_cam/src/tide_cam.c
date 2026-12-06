@@ -94,6 +94,7 @@ static int validate(const tide_cam_config *c, const tide_cam_caps *caps)
     if (c->allow_partial > 1 || (c->allow_partial && c->jpeg_quality) || c->buffer_count < 3 ||
         c->buffer_count > 64 || !c->mode.width || !c->mode.height ||
         !c->exposure_max_us || c->jpeg_quality > 99 ||
+        c->left_inverted > 1 || c->right_inverted > 1 ||
         (c->queue != TIDE_CAM_LATEST && c->queue != TIDE_CAM_FIFO &&
          c->queue != TIDE_CAM_FIFO_DROP_OLDEST))
         return TIDE_CAM_INVALID;

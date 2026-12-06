@@ -79,6 +79,7 @@ typedef struct {
     /* Preview only: deliver available cameras independently. Default 0 requires
      * a complete stereo pair. Incompatible with direct VI JPEG encoding. */
     uint32_t allow_partial;
+    uint32_t left_inverted, right_inverted; /* 0=normal, 1=sensor readout rotated 180°. */
 } tide_cam_config;
 
 typedef struct {
@@ -91,7 +92,7 @@ typedef struct {
 
 typedef struct {
     uint64_t sequence; /* Same source pair number as the mono8 stream. */
-    tide_cam_jpeg_frame frames[2]; /* 0=left, 1=right; original image orientation. */
+    tide_cam_jpeg_frame frames[2]; /* 0=left, 1=right; same orientation as mono8. */
 } tide_cam_jpeg_pair;
 
 typedef struct {
