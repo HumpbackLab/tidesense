@@ -1,0 +1,110 @@
+diff --git a/osdrv/interdrv/vi/chip/cv181x/vi.c b/osdrv/interdrv/vi/chip/cv181x/vi.c
+index 148161c..05c74b8 100644
+--- a/osdrv/interdrv/vi/chip/cv181x/vi.c
++++ b/osdrv/interdrv/vi/chip/cv181x/vi.c
+@@ -68,6 +68,19 @@ static bool tidesense_fe_only;
+ module_param(tidesense_fe_only, bool, 0444);
+ MODULE_PARM_DESC(tidesense_fe_only, "Route TideSense stereo RAW to front-end DMA only");
+ 
++/* Monotonic counters avoid per-frame serial-console output during starvation. */
++static atomic_t tidesense_starved[2] = { ATOMIC_INIT(0), ATOMIC_INIT(0) };
++static atomic_t tidesense_rearms[2] = { ATOMIC_INIT(0), ATOMIC_INIT(0) };
++static int tidesense_atomic_get(char *buf, const struct kernel_param *kp)
++{
++	return scnprintf(buf, PAGE_SIZE, "%u\n", (unsigned int)atomic_read(kp->arg));
++}
++static const struct kernel_param_ops tidesense_counter_ops = { .get = tidesense_atomic_get };
++module_param_cb(tidesense_starved_left, &tidesense_counter_ops, &tidesense_starved[0], 0444);
++module_param_cb(tidesense_starved_right, &tidesense_counter_ops, &tidesense_starved[1], 0444);
++module_param_cb(tidesense_rearm_attempts_left, &tidesense_counter_ops, &tidesense_rearms[0], 0444);
++module_param_cb(tidesense_rearm_attempts_right, &tidesense_counter_ops, &tidesense_rearms[1], 0444);
++
+ VI_DEV_ATTR_S tmp_dev_attr;
+ VI_PIPE_ATTR_S tmp_pipe_attr;
+ VI_CHN_ATTR_S tmp_chn_attr;
+@@ -3413,7 +3426,10 @@ static int _pre_fe_outbuf_enque(
+ 
+ 				b = isp_next_buf(fe_out_q);
+ 				if (b == NULL) {
+-					vi_pr(VI_ERR, "Pre_fe_%d LE raw_dump outbuf is empty\n", raw_num);
++					if (tidesense_fe_only && raw_num < 2)
++						atomic_inc(&tidesense_starved[raw_num]);
++					else
++						vi_pr(VI_ERR, "Pre_fe_%d LE raw_dump outbuf is empty\n", raw_num);
+ 					return 0;
+ 				}
+ 
+@@ -3854,6 +3870,8 @@ void _pre_hw_enque(
+ 
+ 				isp_pre_trig(ctx, raw_num, chn_num);
+ 			} else {
++				unsigned int rearm_tries = 0;
++retry_fe_rearm:
+ 				if (atomic_cmpxchg(&vdev->pre_fe_state[hw_raw][chn_num],
+ 							ISP_PRERAW_IDLE, ISP_PRERAW_RUNNING) ==
+ 							ISP_PRERAW_RUNNING) {
+@@ -3862,10 +3880,17 @@ void _pre_hw_enque(
+ 				}
+ 
+ 				// only if fe->dram
+-				if (_pre_fe_outbuf_enque(vdev, raw_num, chn_num))
++				if (_pre_fe_outbuf_enque(vdev, raw_num, chn_num)) {
+ 					isp_pre_trig(ctx, raw_num, chn_num);
+-				else
++				} else {
+ 					atomic_set(&vdev->pre_fe_state[hw_raw][chn_num], ISP_PRERAW_IDLE);
++					/* A buffer may have returned while the FE was still RUNNING. */
++					if (tidesense_fe_only && chn_num == ISP_FE_CH0 &&
++					    atomic_read(&vdev->isp_smooth_raw_dump_en[raw_num]) == 1 &&
++					    atomic_read(&vdev->isp_raw_dump_en[raw_num]) == 1 &&
++					    isp_next_buf(&raw_dump_b_q[raw_num]) && ++rearm_tries < 3)
++						goto retry_fe_rearm;
++				}
+ 			}
+ 		} else if (_is_all_online(ctx)) {
+ 			if (atomic_cmpxchg(&vdev->postraw_state, ISP_POSTRAW_IDLE, ISP_POSTRAW_RUNNING)
+@@ -3911,6 +3936,20 @@ void _pre_hw_enque(
+ 	}
+ }
+ 
++/* Re-arm a starved front end after userspace returns a RAW buffer. */
++void tidesense_raw_rearm(struct cvi_vi_dev *vdev, enum cvi_isp_raw raw_num)
++{
++	if (!tidesense_fe_only || raw_num >= ISP_PRERAW_MAX ||
++	    atomic_read(&vdev->isp_streamoff) ||
++	    atomic_read(&vdev->isp_smooth_raw_dump_en[raw_num]) != 1 ||
++	    atomic_read(&vdev->isp_raw_dump_en[raw_num]) != 1 ||
++	    !_is_be_post_online(&vdev->ctx))
++		return;
++	if (raw_num < 2 && atomic_read(&vdev->pre_fe_state[raw_num][ISP_FE_CH0]) == ISP_PRERAW_IDLE)
++		atomic_inc(&tidesense_rearms[raw_num]);
++	_pre_hw_enque(vdev, raw_num, ISP_FE_CH0);
++}
++
+ static inline void _swap_post_sts_buf(struct isp_ctx *ctx, const enum cvi_isp_raw raw_num)
+ {
+ 	struct _membuf *pool;
+diff --git a/osdrv/interdrv/vi/chip/cv181x/vi_raw_dump.c b/osdrv/interdrv/vi/chip/cv181x/vi_raw_dump.c
+index e896780..2adde6c 100644
+--- a/osdrv/interdrv/vi/chip/cv181x/vi_raw_dump.c
++++ b/osdrv/interdrv/vi/chip/cv181x/vi_raw_dump.c
+@@ -370,6 +370,7 @@ int isp_put_smooth_raw_dump(struct cvi_vi_dev *vdev, struct cvi_vip_isp_raw_blk
+ 		isp_buf_queue(&raw_dump_b_se_q[b->raw_num], b_se);
+ 	}
+ 
++	tidesense_raw_rearm(vdev, raw_num);
+ 	return CVI_SUCCESS;
+ }
+ 
+diff --git a/osdrv/interdrv/vi/chip/cv181x/vi_raw_dump.h b/osdrv/interdrv/vi/chip/cv181x/vi_raw_dump.h
+index 7e8ecff..bfb89f6 100644
+--- a/osdrv/interdrv/vi/chip/cv181x/vi_raw_dump.h
++++ b/osdrv/interdrv/vi/chip/cv181x/vi_raw_dump.h
+@@ -28,6 +28,7 @@ int isp_start_smooth_raw_dump(struct cvi_vi_dev *vdev, struct cvi_vip_isp_smooth
+ int isp_stop_smooth_raw_dump(struct cvi_vi_dev *vdev, struct cvi_vip_isp_smooth_raw_param *pstSmoothRawParam);
+ int isp_get_smooth_raw_dump(struct cvi_vi_dev *vdev, struct cvi_vip_isp_raw_blk *dump,
+ 			   u64 *fe_sof_ns);
++void tidesense_raw_rearm(struct cvi_vi_dev *vdev, enum cvi_isp_raw raw_num);
+ int isp_put_smooth_raw_dump(struct cvi_vi_dev *vdev, struct cvi_vip_isp_raw_blk *dump);
+ 
+ void _isp_raw_dump_chk(struct cvi_vi_dev *vdev, const enum cvi_isp_raw raw_num, const uint32_t frm_num);

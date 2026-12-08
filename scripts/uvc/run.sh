@@ -48,6 +48,7 @@ stop_producer() {
 }
 restore() {
  stop_producer || { echo "TideSense UVC: capture process did not stop; inspect $log" >&2; return 1; }
+ [ ! -d /run/tidesense-pwm-fsin ] || "$base/fsin_pwm.sh" stop || return 1
  if [ -f "$state/switched" ]; then
   bound_udc=$(cat "$gadget/UDC") || return 1
   [ -z "$bound_udc" ] || echo '' > "$gadget/UDC" || return 1
@@ -83,6 +84,7 @@ start_producer() {
   set -- "$@" --master right
  fi
  if [ -n "$phase_plan" ]; then set -- "$@" --phase-plan "$phase_plan"; fi
+ case "$producer_mode" in 480p180|400p210) TIDESENSE_SOC_PWM=1; export TIDESENSE_SOC_PWM ;; esac
  nohup "$base/bin/tidesense_uvc" "$@" </dev/null >>"$log" 2>&1 &
  producer=$!
  echo "$producer" > "$state/pid"
@@ -141,7 +143,9 @@ EOF
   [ "$(cat "$vi_sysfs/refcnt")" = 0 ] || fail "VI is in use; stop other camera programs"
   rmmod cv181x_vi || fail "cannot release the ISP VI module"
   touch "$state/restore_vi"
-  insmod "$vi_module" tidesense_fe_only=1 || fail "cannot load front-end VI"
+  # Per-frame VI_INFO/VI_DBG logging can emit hundreds of kernel messages per
+  # second in RAW mode; retain error, warning and notice diagnostics.
+  insmod "$vi_module" tidesense_fe_only=1 vi_log_lv=7 || fail "cannot load front-end VI"
  fi
  for p in idProduct bDeviceClass bDeviceSubClass bDeviceProtocol UDC; do cat "$gadget/$p" > "$state/$p"; done
  cat "$gadget/strings/0x409/product" > "$state/product"

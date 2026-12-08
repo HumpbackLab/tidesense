@@ -33,7 +33,7 @@ bash "$sdk/scripts/uvc/build-fast-meter.sh" "$sdk" "$out/bin/tidesense_phase_met
 # Drop the duplicate that older UVC builds placed in the application package.
 rm -f "$out/S99z_tidesense_startup"
 cp scripts/uvc/run.sh scripts/uvc/sensor_cfg.ini scripts/uvc/README.md \
- scripts/uvc/VALIDATION.md scripts/uvc/decode.py scripts/uvc/survey.sh scripts/uvc/light_meter.sh "$out/"
-chmod +x "$out/run.sh" "$out/survey.sh"
+ scripts/uvc/VALIDATION.md scripts/uvc/decode.py scripts/uvc/survey.sh scripts/uvc/light_meter.sh scripts/uvc/fsin_pwm.sh "$out/"
+chmod +x "$out/run.sh" "$out/survey.sh" "$out/fsin_pwm.sh"
 tar -C "$(dirname "$out")" -cf "$out-a53.tar" tidesense-uvc
 echo "Built $out-a53.tar"
