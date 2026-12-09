@@ -36,11 +36,11 @@ cd /mnt/data/tidesense-dataset
 
 ## 文件与完整性
 
-主要输出包括 `frames.bin`、`imu.csv`、`camera-config.yaml`、`imu-source.yaml` 和 `metadata.yaml`。每对双目图像经逐行 uint8 差分和 Zstandard 无损压缩后写入 `frames.bin`，附带校验和。压缩与写盘在独立线程执行；跟不上采集时会报错并留下 `INCOMPLETE`，不会静默丢帧。
+主要输出包括 `frames.bin`、`imu.csv`、`camera-config.yaml`、`imu-source.yaml` 和 `metadata.yaml`。每组图像经逐行 uint8 差分和 Zstandard 无损压缩后写入 `frames.bin`，附带校验和。压缩和写盘在独立线程执行。写盘队列耗尽时会报错并留下 `INCOMPLETE`。
 
 `COMPLETE` 表示录制已结束并完成刷盘；它不代表整段存储文件已从 SD 卡重新读取。取回电脑或开始标定时仍需校验压缩帧、图像尺寸、数量和相机与 IMU 连续性。录制器保存的图像时间是 VI 到达时间，不是曝光中心；算法回放应使用匹配该设备的时空标定。
 
-`frames.bin` 的文件头为 `TIDESENSE_ZST_V1\n`。之后每段包含 4 字节小端压缩长度及一个独立的 Zstandard 帧；解压后是 56 字节 CameraHeader，紧接左右各 `width × height` 字节的差分图像。格式和校验实现见 [export.py](export.py)。
+`frames.bin` 的文件头为 `TIDESENSE_ZST_V1\n`。每段包含 4 字节小端压缩长度及一个独立的 Zstandard 帧。解压后是 56 字节 CameraHeader，紧接每路 `width × height` 字节的差分图像。`tidesense-dataset-v3` 元数据明确记录 `camera_count`。头部的图像计数以一帧为一个单位，元数据分别记录采集漏帧和采集队列丢帧。旧录制仍可用 [export.py](export.py) 读取。
 
 ## 导出
 
@@ -52,6 +52,6 @@ python3 -m venv .venv-dataset
 .venv-dataset/bin/python scripts/dataset/export.py dataset-001 dataset-export --bag
 ```
 
-导出结果包括 `mav0/cam{0,1}/data/` 与 `mav0/imu0/data.csv`、供 SchurVINS 使用的 `stereo.csv` 和 `imu.csv`，以及可选的 `dataset.bag`。有匹配标定时生成 `replay.yaml`；没有标定仍可导出图像和 IMU。右图保持原始方向，其装配朝向由真实外参表达。
+导出结果包括各相机的 `mav0/camN/data/`、`mav0/imu0/data.csv`、`imu.csv` 和可选的 `dataset.bag`。双目录制另生成供 SchurVINS 使用的 `stereo.csv`。有匹配标定时生成 `replay.yaml`。图像保留录制时的方向。
 
-`dataset.bag` 是 ROS 1 bag，话题为 `/cam0/image_raw`、`/cam1/image_raw` 和 `/imu0`。使用 OpenVINS 或其他算法时，应提供本设备的内参、畸变、外参、IMU 噪声和时间偏移。历史验证记录见 [VALIDATION.md](VALIDATION.md)。
+`dataset.bag` 是 ROS 1 bag。单目包含 `/cam0/image_raw` 和 `/imu0`，双目还包含 `/cam1/image_raw`。使用 OpenVINS 或其他算法时，应提供本设备的内参、畸变、外参、IMU 噪声和时间偏移。历史验证记录见 [VALIDATION.md](VALIDATION.md)。

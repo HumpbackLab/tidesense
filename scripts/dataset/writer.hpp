@@ -45,6 +45,13 @@ inline void snapshot(const std::string& from, const std::string& to) {
  if (!in) throw std::runtime_error("Cannot read " + from);
  std::ofstream out; open(out,to); out << in.rdbuf(); out.close();
 }
+uint32_t sourceFrameStep(const CameraHeader& previous, const CameraHeader& current, unsigned camera_count) {
+ const uint32_t step=current.left_ref-previous.left_ref;
+ if (step>UINT32_MAX/2 || current.sequence<=previous.sequence || current.sequence-previous.sequence>step ||
+     (camera_count==2 && uint32_t(current.right_ref-previous.right_ref)!=step))
+  throw std::runtime_error("Recording camera sequence discontinuity");
+ return step;
+}
 // One sequential image stream keeps SD metadata work out of the capture path.
 class Writer {
  struct Batch { LivePair pair; std::vector<ImuSample> imu; };
@@ -60,8 +67,9 @@ class Writer {
  std::thread compressor_thread_, disk_thread_;
  bool stop_ = false, compression_done_ = false;
  size_t capacity_, pending_=0, high_water_=0, raw_high_water_=0, encoded_high_water_=0;
- uint64_t pairs_=0, samples_=0, first_=0, last_=0, imu_first_=0, imu_last_=0, dropped_=0;
- uint32_t camera_reference_=0;
+ uint64_t pairs_=0, samples_=0, first_=0, last_=0, imu_first_=0, imu_last_=0;
+ uint64_t dropped_capture_frames_=0, dropped_queue_frames_=0;
+ CameraHeader previous_frame_{};
  uint64_t max_cam_gap_=0, max_imu_gap_=0, compressed_bytes_=0, compression_ns_=0, compression_cpu_ns_=0, image_write_ns_=0;
  uint64_t compression_max_ns_=0, image_write_max_ns_=0, image_write_cpu_ns_=0, encoded_pairs_=0;
  uint64_t finalize_drain_ns_=0, data_sync_ns_=0;
@@ -205,8 +213,13 @@ class Writer {
     compressed_bytes_+=packet.bytes.size()+sizeof(length);
     if (!pairs_) first_=h.left_ns;
     if (last_) max_cam_gap_=std::max(max_cam_gap_,h.left_ns-last_);
-    if (camera_count_==1 && pairs_) dropped_+=uint32_t(h.left_ref-camera_reference_)/2-1;
-    camera_reference_=h.left_ref;
+    if (pairs_) {
+     const auto source_step=sourceFrameStep(previous_frame_,h,camera_count_);
+     const auto queue_step=h.sequence-previous_frame_.sequence;
+     dropped_capture_frames_+=source_step-queue_step;
+     dropped_queue_frames_+=queue_step-1;
+    }
+    previous_frame_=h;
     last_=h.left_ns; ++pairs_;
     { std::lock_guard<std::mutex> lock(mutex_); --pending_; }
    }
@@ -228,12 +241,16 @@ class Writer {
  }
  void metadata(bool complete) {
   YAML::Node n;
-  n["schema"]=camera_count_==1?"tidesense-nano-dataset-v1":"tidesense-dataset-v2"; n["complete"]=complete;
+  n["schema"]="tidesense-dataset-v3"; n["complete"]=complete;
+  n["camera_count"]=camera_count_;
   n["imu_value_domain"]="raw_si";
   n["clock"]="CLOCK_MONOTONIC nanoseconds";
   n["camera_timestamp"]="raw VI arrival PTS; not exposure time; no time offset applied";
-  if (camera_count_==1) n["dropped_frames"]=dropped_;
-  else n["stereo"]="FSIN paired, original sensor orientation, mono8";
+  n["dropped_capture_frames"]=dropped_capture_frames_;
+  n["dropped_queue_frames"]=dropped_queue_frames_;
+  n["dropped_frames"]=dropped_capture_frames_+dropped_queue_frames_;
+  n["camera_gap_limit_ns"]=camera_config_.queue==TIDE_CAM_FIFO?75000000u:250000000u;
+  if (camera_count_==2) n["stereo"]="FSIN paired, original sensor orientation, mono8";
   n["width"]=camera_config_.mode.width; n["height"]=camera_config_.mode.height;
   n["camera_source"]="tide_cam";
   n["scope"]="contiguous pairs after camera/IMU warmup; IMU starts before first pair and ends after last pair";
@@ -311,7 +328,7 @@ class Writer {
   const uint64_t syncBegin=now();
   try {
    syncFile("frames.bin");syncFile("imu.csv");syncFile("INCOMPLETE");
-   for(const char* name:{"camera-config.yaml","imu-source.yaml","calibration.yaml"})syncFile(name,true);
+   for(const char* name:{"camera-config.yaml","imu-source.yaml","calibration.yaml","camera.conf"})syncFile(name,true);
   }
   catch(const std::exception& e) {if(error_.empty())error_=e.what();complete=false;}
   data_sync_ns_=now()-syncBegin;

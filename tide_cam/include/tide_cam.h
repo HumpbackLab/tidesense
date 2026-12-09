@@ -101,11 +101,11 @@ typedef struct {
     const uint8_t *data;
     uint64_t data_size;
     uint64_t timestamp_ns; /* VI PTS in CLOCK_MONOTONIC. See timestamp_kind. */
-    uint32_t sensor_sequence; /* VI time_ref, wraps as uint32_t. */
+    uint32_t sensor_sequence; /* One count per source frame, wraps as uint32_t. */
 } tide_cam_frame;
 
 typedef struct {
-    uint64_t sequence;
+    uint64_t sequence; /* One count per frame set accepted from the backend, before queueing. */
     uint64_t timestamp_ns; /* First available camera's VI timestamp. */
     uint32_t camera_count; /* Delivered frames; use camera_id to identify each. */
     tide_cam_sync sync; /* Configured synchronization, not an accuracy claim. */

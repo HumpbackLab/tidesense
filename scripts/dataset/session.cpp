@@ -238,8 +238,8 @@ int datasetSession(int argc,char** argv) {
   SessionImu imu(device);
   std::unique_ptr<Writer> writer;
   std::future<std::string> finishing;
-  uint64_t first=0,last=0,previousImu=0,startBoundary=0,sequence=0;
-  uint32_t leftRef=0,rightRef=0;
+  uint64_t first=0,last=0,previousImu=0,startBoundary=0;
+  CameraHeader previous{};
   auto finalize=[&](const std::string& reason) {
    if (!writer) return;
    { std::lock_guard<std::mutex> lock(shared.mutex); shared.state="finalizing"; shared.stop=false; }
@@ -284,7 +284,7 @@ int datasetSession(int argc,char** argv) {
       yaml(pending+"/camera-config.yaml",captureConfig); yaml(pending+"/imu-source.yaml",imu.recordingMetadata());
       const char* settings=std::getenv("TIDE_CAM_CONFIG_PATH");
       if (mono && settings && access(settings,R_OK)==0) snapshot(settings,pending+"/camera.conf");
-      startBoundary=now(); first=last=previousImu=sequence=0;
+      startBoundary=now(); first=last=previousImu=0;
       std::lock_guard<std::mutex> lock(shared.mutex); shared.path=pending; shared.pairs=shared.first=shared.last=0;
      } catch (const std::exception& e) {
       writer.reset(); std::lock_guard<std::mutex> lock(shared.mutex); shared.state="preview"; shared.error=e.what();
@@ -294,10 +294,9 @@ int datasetSession(int argc,char** argv) {
     if (!writer || pair.header.left_ns<startBoundary) continue;
     const auto h=pair.header;
     if (last) {
-     const uint32_t step=h.left_ref-leftRef;
-     const bool contiguous=mono ? h.sequence>sequence && step%2==0 && h.sequence-sequence<=step/2 :
-      h.sequence==sequence+1 && step==1 && uint32_t(h.right_ref-rightRef)==1;
-     if (!contiguous || h.left_ns<=last || h.left_ns-last>(mono?250000000u:75000000u))
+     const auto step=sourceFrameStep(previous,h,caps.camera_count);
+     const bool strict=config.queue==TIDE_CAM_FIFO;
+     if ((strict && step!=1) || h.left_ns<=last || h.left_ns-last>(strict?75000000u:250000000u))
       throw std::runtime_error("Recording camera discontinuity");
     }
     if (!first) {
@@ -311,7 +310,7 @@ int datasetSession(int argc,char** argv) {
     }
     if (samples.empty() || samples.back().stamp_ns<=h.left_ns) throw std::runtime_error("Missing final IMU coverage");
     if (!first) first=h.left_ns;
-    last=h.left_ns; sequence=h.sequence; leftRef=h.left_ref; rightRef=h.right_ref;
+    last=h.left_ns; previous=h;
     writer->submit(std::move(pair),std::move(samples));
     uint64_t seconds;
     { std::lock_guard<std::mutex> lock(shared.mutex); shared.state="recording"; ++shared.pairs; shared.first=first; shared.last=last; seconds=shared.duration; }
