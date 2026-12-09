@@ -1,9 +1,24 @@
-#include "writer.hpp"
 #include "session.hpp"
+#ifdef TIDE_DATASET_NANO
+#include <iostream>
+#include <string>
+#else
+#include "writer.hpp"
+#endif
 int main(int argc,char** argv) {
  if(argc>1 && std::string(argv[1])=="--file-server")return datasetFileServer(argc-1,argv+1);
  if (argc>1 && std::string(argv[1])=="--session") return datasetSession(argc-1,argv+1);
  if (argc>1 && std::string(argv[1])=="--relay") return datasetRelay(argc-1,argv+1);
+#ifdef TIDE_DATASET_NANO
+ if (argc==2 && std::string(argv[1])=="--help") {
+  std::cout << "Session: --session --http-token HEX32 [--socket PATH] [--width W] [--height H]\n"
+   "Transfer: --file-server --socket PATH --http-token HEX32; SSH transport: --relay SOCKET\n"
+   "Hardware-synced mono / 208Hz IMU via tide_cam. Camera settings: TIDE_CAM_CONFIG_PATH.\n";
+  return 0;
+ }
+ std::cerr << "Use --session, --file-server, --relay or --help\n";
+ return 1;
+#else
  std::string dir,device="auto",calibration;
  tide_cam_config camera_config; tide_cam_config_init(&camera_config, sizeof(camera_config));
  camera_config.queue=TIDE_CAM_FIFO; camera_config.buffer_count=8;
@@ -100,4 +115,5 @@ int main(int argc,char** argv) {
   writer.finish(error.empty(),error);
   return 0;
  } catch (const std::exception& e) { std::cerr << "Recording error: " << e.what() << '\n'; return 1; }
+#endif
 }

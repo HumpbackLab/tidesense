@@ -37,11 +37,11 @@ struct PreviewServer::Impl {
  unsigned inputWidth=0,inputHeight=0;
  std::unique_ptr<PreviewEncoder> encoder;
  std::unique_ptr<Downloads> downloads;
- Impl(const tide_cam_config& config,const std::string& token):path("/"+token) {
+ Impl(const tide_cam_config& config,const std::string& token,unsigned camera_count):path("/"+token) {
   if(token.size()!=32 || token.find_first_not_of("0123456789abcdef")!=std::string::npos)
    throw std::runtime_error("Expected 32 hex digits for HTTP preview token");
   inputWidth=config.mode.width;inputHeight=config.mode.height;
-  info.width=2*std::min(inputWidth,640u);info.height=inputWidth?((inputHeight*std::min(inputWidth,640u)/inputWidth+1)&~1u):0;
+  info.width=camera_count*std::min(inputWidth,640u);info.height=inputWidth?((inputHeight*std::min(inputWidth,640u)/inputWidth+1)&~1u):0;
   listener=socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0);
   if(listener<0) throw std::runtime_error("Cannot create preview HTTP socket");
   sockaddr_in address{};address.sin_family=AF_INET;address.sin_addr.s_addr=htonl(INADDR_ANY);
@@ -177,7 +177,8 @@ struct PreviewServer::Impl {
   clients=0;
  }
 };
-PreviewServer::PreviewServer(const tide_cam_config& c,const std::string& t):impl_(new Impl(c,t)){}
+PreviewServer::PreviewServer(const tide_cam_config& c,const std::string& t,unsigned camera_count)
+ :impl_(new Impl(c,t,camera_count)){}
 PreviewServer::~PreviewServer()=default;
 void PreviewServer::submit(const LivePair& pair,bool recording) {
  {std::lock_guard<std::mutex> lock(impl_->mutex);impl_->latest=pair;impl_->recording=recording;}

@@ -68,9 +68,10 @@ std::string Downloads::prepare(const std::string& directory,const std::string& r
   struct stat st{};
   if(fstatat(directoryFd,"COMPLETE",&st,AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
      !fstatat(directoryFd,"INCOMPLETE",&st,AT_SYMLINK_NOFOLLOW))throw std::runtime_error("Recording is incomplete");
-  for(const char* name:{"metadata.yaml","camera-config.yaml","imu-source.yaml","imu.csv","frames.bin"}) {
+  for(const char* name:{"metadata.yaml","camera-config.yaml","imu-source.yaml","imu.csv","frames.bin","camera.conf"}) {
    auto f=std::make_shared<File>();f->name=name;
    f->fd=openat(directoryFd,name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+   if(f->fd<0 && errno==ENOENT && f->name=="camera.conf")continue;
    if(f->fd<0 || fstat(f->fd,&st) || !S_ISREG(st.st_mode) || st.st_size<=0)throw std::runtime_error("Recording file is unavailable");
    f->size=st.st_size;files.push_back(f);
   }

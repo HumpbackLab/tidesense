@@ -14,6 +14,9 @@ void loadCameraSettings(tide_cam_config& config) {
 
 TideCamera::TideCamera(const tide_cam_config& config, decltype(&tide_cam_open) open_camera)
  :allow_partial_(config.allow_partial!=0) {
+ tide_cam_caps caps{};
+ if (tide_cam_query_caps(&caps)) throw std::runtime_error("Cannot query camera capabilities");
+ camera_count_=caps.camera_count;
  char message[256]{};
  int status=open_camera(&config,&camera_,message,sizeof(message));
  if (status) throw std::runtime_error(std::string("tide_cam open: ")+tide_cam_status_string(status)+": "+message);
@@ -39,10 +42,11 @@ bool TideCamera::next(LivePair& pair,const volatile sig_atomic_t& interrupted) {
   if (status) throw std::runtime_error("tide_cam: "+error(status));
   auto release=[&](const tide_cam_frame_set* f){ tide_cam_release(camera_,f); };
   std::unique_ptr<const tide_cam_frame_set,decltype(release)> lease(frames,release);
-  if ((!allow_partial_ && frames->camera_count!=2) || !frames->camera_count || frames->camera_count>2 ||
+  if ((!allow_partial_ && frames->camera_count!=camera_count_) || !frames->camera_count ||
+      frames->camera_count>camera_count_ ||
       frames->clock!=TIDE_CAM_CLOCK_MONOTONIC ||
       frames->timestamp_kind!=TIDE_CAM_TIMESTAMP_VI_ARRIVAL)
-   throw std::runtime_error("Stereo input requires two cameras with monotonic VI arrival timestamps");
+   throw std::runtime_error("Unexpected camera count or non-monotonic VI timestamp source");
   LivePair owned;
   const auto& first=frames->frames[0];
   owned.header={CAMERA_MAGIC,CAMERA_VERSION,first.width,first.height,frames->sequence,
@@ -51,8 +55,9 @@ bool TideCamera::next(LivePair& pair,const volatile sig_atomic_t& interrupted) {
   cv::Mat* images[]={&owned.left,&owned.right};
   for (unsigned p=0;p<frames->camera_count;++p) {
    const auto& f=frames->frames[p];
-   if (f.camera_id>1 || !images[f.camera_id]->empty() || f.width!=first.width || f.height!=first.height)
-    throw std::runtime_error("Unexpected stereo camera order/dimensions");
+   if (f.camera_id>=camera_count_ || f.camera_id>1 || !images[f.camera_id]->empty() ||
+       f.width!=first.width || f.height!=first.height)
+    throw std::runtime_error("Unexpected camera order/dimensions");
    if (!f.data || !f.timestamp_ns || f.pixel_format!=TIDE_CAM_MONO8 || f.stride<f.width ||
        f.data_size<uint64_t(f.stride)*f.height)
     throw std::runtime_error("Invalid mono8 capture buffer");

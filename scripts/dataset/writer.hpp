@@ -60,11 +60,13 @@ class Writer {
  std::thread compressor_thread_, disk_thread_;
  bool stop_ = false, compression_done_ = false;
  size_t capacity_, pending_=0, high_water_=0, raw_high_water_=0, encoded_high_water_=0;
- uint64_t pairs_=0, samples_=0, first_=0, last_=0, imu_first_=0, imu_last_=0;
+ uint64_t pairs_=0, samples_=0, first_=0, last_=0, imu_first_=0, imu_last_=0, dropped_=0;
+ uint32_t camera_reference_=0;
  uint64_t max_cam_gap_=0, max_imu_gap_=0, compressed_bytes_=0, compression_ns_=0, compression_cpu_ns_=0, image_write_ns_=0;
  uint64_t compression_max_ns_=0, image_write_max_ns_=0, image_write_cpu_ns_=0, encoded_pairs_=0;
  uint64_t finalize_drain_ns_=0, data_sync_ns_=0;
  tide_cam_config camera_config_;
+ unsigned camera_count_;
  void space() {
   struct statvfs fs{};
   if (statvfs(dir_.c_str(),&fs)) throw std::runtime_error("Cannot query free space");
@@ -92,7 +94,7 @@ class Writer {
    parameter(ZSTD_c_compressionLevel,RECORDING_COMPRESSION_LEVEL);
    parameter(ZSTD_c_literalCompressionMode,ZSTD_ps_enable);
    parameter(ZSTD_c_checksumFlag,1);
-   std::vector<uint8_t> pixels(sizeof(CameraHeader)+2*size_t(camera_config_.mode.width)*camera_config_.mode.height);
+   std::vector<uint8_t> pixels(sizeof(CameraHeader)+camera_count_*size_t(camera_config_.mode.width)*camera_config_.mode.height);
    std::vector<uint8_t> compressed(ZSTD_compressBound(pixels.size()));
    std::vector<uint8_t> restored(pixels.size());
    std::unique_ptr<ZSTD_DCtx,decltype(&ZSTD_freeDCtx)> decoder(ZSTD_createDCtx(),ZSTD_freeDCtx);
@@ -110,6 +112,9 @@ class Writer {
     std::memcpy(pixels.data(),&h,sizeof(h));
     size_t position=sizeof(h);
     for (const cv::Mat* im:{&b.pair.left,&b.pair.right}) {
+     if (im->empty()) continue;
+     if (unsigned(im->cols)!=camera_config_.mode.width || unsigned(im->rows)!=camera_config_.mode.height ||
+         position+im->total()>pixels.size()) throw std::runtime_error("Recording frame size changed");
      for (int y=0;y<im->rows;++y) {
       const uint8_t* row=im->ptr(y); uint8_t* dst=pixels.data()+position;
       dst[0]=row[0];
@@ -117,6 +122,7 @@ class Writer {
       position+=im->cols;
      }
     }
+    if (position!=pixels.size()) throw std::runtime_error("Recording frame size changed");
     const size_t bytes=ZSTD_compress2(compressor.get(),compressed.data(),compressed.size(),pixels.data(),pixels.size());
     if (ZSTD_isError(bytes)) throw std::runtime_error(ZSTD_getErrorName(bytes));
     const uint64_t digest=XXH64(compressed.data(),bytes,0);
@@ -146,7 +152,7 @@ class Writer {
  }
  void write() {
   try {
-   std::vector<uint8_t> readback(ZSTD_compressBound(sizeof(CameraHeader)+2*size_t(camera_config_.mode.width)*camera_config_.mode.height));
+   std::vector<uint8_t> readback(ZSTD_compressBound(sizeof(CameraHeader)+camera_count_*size_t(camera_config_.mode.width)*camera_config_.mode.height));
    while (true) {
     Encoded packet;
     {
@@ -199,6 +205,8 @@ class Writer {
     compressed_bytes_+=packet.bytes.size()+sizeof(length);
     if (!pairs_) first_=h.left_ns;
     if (last_) max_cam_gap_=std::max(max_cam_gap_,h.left_ns-last_);
+    if (camera_count_==1 && pairs_) dropped_+=uint32_t(h.left_ref-camera_reference_)/2-1;
+    camera_reference_=h.left_ref;
     last_=h.left_ns; ++pairs_;
     { std::lock_guard<std::mutex> lock(mutex_); --pending_; }
    }
@@ -220,15 +228,16 @@ class Writer {
  }
  void metadata(bool complete) {
   YAML::Node n;
-  n["schema"]="tidesense-dataset-v2"; n["complete"]=complete;
+  n["schema"]=camera_count_==1?"tidesense-nano-dataset-v1":"tidesense-dataset-v2"; n["complete"]=complete;
   n["imu_value_domain"]="raw_si";
   n["clock"]="CLOCK_MONOTONIC nanoseconds";
   n["camera_timestamp"]="raw VI arrival PTS; not exposure time; no time offset applied";
-  n["stereo"]="FSIN paired, original sensor orientation, mono8";
+  if (camera_count_==1) n["dropped_frames"]=dropped_;
+  else n["stereo"]="FSIN paired, original sensor orientation, mono8";
   n["width"]=camera_config_.mode.width; n["height"]=camera_config_.mode.height;
   n["camera_source"]="tide_cam";
   n["scope"]="contiguous pairs after camera/IMU warmup; IMU starts before first pair and ends after last pair";
-  n["camera_hz_nominal"]=20; n["imu_hz_nominal"]=200;
+  n["camera_hz_nominal"]=camera_count_==1?20.8:20; n["imu_hz_nominal"]=camera_count_==1?208:200;
   n["pairs"]=pairs_; n["imu_samples"]=samples_;
   n["first_camera_ns"]=first_; n["last_camera_ns"]=last_;
   n["first_imu_ns"]=imu_first_; n["last_imu_ns"]=imu_last_;
@@ -263,7 +272,8 @@ class Writer {
   std::lock_guard<std::mutex> lock(mutex_);
   return {pending_,queue_.size(),encoded_.size()};
  }
- Writer(const std::string& dir, size_t capacity,const tide_cam_config& config):dir_(dir),capacity_(capacity),camera_config_(config) {
+ Writer(const std::string& dir, size_t capacity,const tide_cam_config& config,unsigned camera_count=2)
+  :dir_(dir),capacity_(capacity),camera_config_(config),camera_count_(camera_count) {
   if(!expected_hash_)throw std::runtime_error("Cannot allocate recording digest");
   XXH64_reset(expected_hash_.get(),0);
   if (mkdir(dir.c_str(),0755)) throw std::runtime_error("Output must be a NEW directory: "+dir+": "+strerror(errno));
@@ -297,7 +307,7 @@ class Writer {
   if (!reason.empty() && error_.empty()) error_=reason;
   try { images_.close(); } catch (const std::exception& e) { if (error_.empty()) error_=e.what(); }
   try { imu_.close(); } catch (const std::exception& e) { if (error_.empty()) error_=e.what(); }
-  complete=complete && error_.empty() && pairs_>0;
+  complete=complete && error_.empty() && pairs_>=(camera_count_==1?2u:1u);
   const uint64_t syncBegin=now();
   try {
    syncFile("frames.bin");syncFile("imu.csv");syncFile("INCOMPLETE");
