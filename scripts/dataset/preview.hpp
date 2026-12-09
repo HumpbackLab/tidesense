@@ -14,7 +14,7 @@ class PreviewServer {
   double cpu_ms=0;
   std::string error;
  };
- PreviewServer(const tide_cam_config&,const std::string& token);
+ PreviewServer(const tide_cam_config&,const std::string& token,unsigned camera_count=2);
  ~PreviewServer();
  void submit(const LivePair&,bool recording);
  Status status();

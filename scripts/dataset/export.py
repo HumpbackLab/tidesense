@@ -3,6 +3,7 @@
 Images are lossless PNG. No ROS installation required; --bag uses rosbags/numpy.
 """
 import argparse
+from contextlib import ExitStack
 import csv
 import json
 import math
@@ -32,13 +33,14 @@ def frames(source):
     with (source / 'frames.bin').open('rb') as f:
         magic = f.read(len(MAGIC))
         compressed = magic == b'TIDESENSE_ZST_V1\n'
-        if magic != MAGIC and not compressed:
+        legacy_mono = magic == b'TIDESENSE_MON_V1\n'
+        if magic != MAGIC and not compressed and not legacy_mono:
             raise ValueError('Invalid archive magic')
         if compressed:
             import zstandard
             decompressor = zstandard.ZstdDecompressor()
         while True:
-            if compressed:
+            if compressed or legacy_mono:
                 length = f.read(4)
                 if not length:
                     return
@@ -50,13 +52,22 @@ def frames(source):
                 data = f.read(size)
                 if len(data) != size:
                     raise ValueError('Truncated compressed record')
-                try:
-                    content_size = zstandard.frame_content_size(data)
-                    if content_size not in (zstandard.CONTENTSIZE_UNKNOWN, zstandard.CONTENTSIZE_ERROR) and content_size > MAX_RECORD:
-                        raise ValueError('Oversized decompressed frame')
-                    data = decompressor.decompress(data, max_output_size=MAX_RECORD)
-                except zstandard.ZstdError as exc:
-                    raise ValueError(f'Frame decompression/checksum failed: {exc}') from exc
+                if legacy_mono:
+                    try:
+                        codec = zlib.decompressobj()
+                        data = codec.decompress(data, MAX_RECORD+1)
+                        if not codec.eof or codec.unused_data or len(data) > MAX_RECORD:
+                            raise ValueError('Invalid mono frame size or trailing data')
+                    except zlib.error as exc:
+                        raise ValueError(f'Frame decompression/checksum failed: {exc}') from exc
+                else:
+                    try:
+                        content_size = zstandard.frame_content_size(data)
+                        if content_size not in (zstandard.CONTENTSIZE_UNKNOWN, zstandard.CONTENTSIZE_ERROR) and content_size > MAX_RECORD:
+                            raise ValueError('Oversized decompressed frame')
+                        data = decompressor.decompress(data, max_output_size=MAX_RECORD)
+                    except zstandard.ZstdError as exc:
+                        raise ValueError(f'Frame decompression/checksum failed: {exc}') from exc
             else:
                 header_data = f.read(HEADER.size)
                 if not header_data:
@@ -69,12 +80,13 @@ def frames(source):
                 raise ValueError('Truncated/invalid frame record; refuse export')
             h = HEADER.unpack_from(data)
             count = image_bytes(h)
-            if len(data) != HEADER.size + 2 * count:
+            mono = h[6] == 0
+            if len(data) != HEADER.size + (1 if mono else 2) * count or (not compressed and mono != legacy_mono):
                 raise ValueError('Truncated/invalid frame record; refuse export')
             pixels = data[HEADER.size:]
-            if compressed:
+            if compressed or legacy_mono:
                 import numpy as np
-                residual = np.frombuffer(pixels, dtype=np.uint8).reshape(2 * h[3], h[2])
+                residual = np.frombuffer(pixels, dtype=np.uint8).reshape(-1, h[2])
                 pixels = np.cumsum(residual, axis=1, dtype=np.uint8).tobytes()
             yield h, pixels[:count], pixels[count:]
 
@@ -95,8 +107,19 @@ def validate(source, offset):
     if not (source / 'COMPLETE').is_file() or (source / 'INCOMPLETE').exists():
         raise ValueError('Dataset is incomplete; refuse to present it as a valid dataset')
     meta = yaml.safe_load((source / 'metadata.yaml').read_text())
-    if meta.get('schema') not in ('tidesense-dataset-v1', 'tidesense-dataset-v2') or not meta.get('complete'):
+    if not isinstance(meta, dict) or meta.get('schema') not in (
+        'tidesense-dataset-v1', 'tidesense-dataset-v2', 'tidesense-nano-dataset-v1', 'tidesense-dataset-v3'
+    ) or not meta.get('complete'):
         raise ValueError('Invalid metadata schema/completion')
+    normalized = meta['schema'] == 'tidesense-dataset-v3'
+    legacy_mono = meta['schema'] == 'tidesense-nano-dataset-v1'
+    camera_count = meta.get('camera_count') if normalized else (1 if legacy_mono else 2)
+    if type(camera_count) is not int or camera_count not in (1, 2):
+        raise ValueError('Invalid recording camera count')
+    gap_limit = meta.get('camera_gap_limit_ns') if normalized else (250000000 if legacy_mono else 75000000)
+    if type(gap_limit) is not int or not 0 < gap_limit <= 250000000:
+        raise ValueError('Invalid camera gap limit')
+    capture_drops = queue_drops = legacy_drops = 0
     first = last = previous = None
     count = 0
     resolution = None
@@ -107,12 +130,27 @@ def validate(source, offset):
             resolution = [width, height]
         if resolution != [width, height]:
             raise ValueError('Resolution changed within recording')
-        if not left or not right or abs(right-left) > 20000000 or left+offset <= 0:
+        if (not left or left+offset <= 0 or
+                (camera_count == 2 and (not right or abs(right-left) > 20000000)) or
+                (camera_count == 1 and (right or rr))):
             raise ValueError('Invalid camera timestamp/skew')
         if previous:
-            if (seq != previous[4]+1 or not 0 < left-previous[5] <= 75000000
-                    or not 0 < right-previous[6] <= 75000000
-                    or (lr-previous[7]) % 2**32 != 1 or (rr-previous[8]) % 2**32 != 1):
+            if not 0 < left-previous[5] <= gap_limit or (
+                    camera_count == 2 and not 0 < right-previous[6] <= gap_limit):
+                raise ValueError('Camera gap/nonmonotonic sequence')
+            source_step = (lr-previous[7]) % 2**32
+            queue_step = seq-previous[4]
+            if normalized:
+                if not 0 < queue_step <= source_step < 2**31 or (
+                        camera_count == 2 and (rr-previous[8]) % 2**32 != source_step):
+                    raise ValueError('Camera gap/nonmonotonic sequence')
+                capture_drops += source_step-queue_step
+                queue_drops += queue_step-1
+            elif legacy_mono:
+                if source_step % 2 or not 0 < queue_step <= source_step//2:
+                    raise ValueError('Camera gap/nonmonotonic sequence')
+                legacy_drops += source_step//2-1
+            elif queue_step != 1 or source_step != 1 or (rr-previous[8]) % 2**32 != 1:
                 raise ValueError('Camera gap/nonmonotonic sequence')
         previous = h
         if first is None:
@@ -134,8 +172,19 @@ def validate(source, offset):
         raise ValueError('Metadata counts differ from archive (truncation/corruption)')
     if 'width' in meta and [meta['width'], meta.get('height')] != resolution:
         raise ValueError('Metadata dimensions differ from archive')
-    return dict(pairs=count, imu_samples=samples, resolution=resolution, camera_hz=(count-1)*1e9/(last-first),
-                imu_hz=(samples-1)*1e9/(imu_last-imu_first), camera_offset_ns=offset)
+    report = dict(pairs=count, imu_samples=samples, resolution=resolution, camera_hz=(count-1)*1e9/(last-first),
+                  imu_hz=(samples-1)*1e9/(imu_last-imu_first), camera_offset_ns=offset, camera_count=camera_count)
+    if normalized:
+        drops = dict(dropped_capture_frames=capture_drops, dropped_queue_frames=queue_drops,
+                     dropped_frames=capture_drops+queue_drops)
+        if any(type(meta.get(key)) is not int or meta[key] != value for key, value in drops.items()):
+            raise ValueError('Camera drop count differs from the archive')
+        report.update(drops)
+    elif legacy_mono:
+        if meta.get('dropped_frames') != legacy_drops:
+            raise ValueError('Camera drop count differs from the archive')
+        report['dropped_frames'] = legacy_drops
+    return report
 
 
 def png(data, width=640, height=400):
@@ -148,7 +197,7 @@ def png(data, width=640, height=400):
             + chunk(b'IDAT', zlib.compress(scan, 1))+chunk(b'IEND', b''))
 
 
-def bag(source, destination, offset):
+def bag(source, destination, offset, camera_count):
     import numpy as np
     from rosbags.rosbag1 import Writer
     from rosbags.typesys import Stores, get_typestore
@@ -163,7 +212,7 @@ def bag(source, destination, offset):
     def header(t, frame):
         return Header(seq=0, stamp=Time(sec=t//10**9, nanosec=t % 10**9), frame_id=frame)
     with Writer(destination) as writer:
-        cams = [writer.add_connection(f'/cam{i}/image_raw', Image.__msgtype__, typestore=store) for i in range(2)]
+        cams = [writer.add_connection(f'/cam{i}/image_raw', Image.__msgtype__, typestore=store) for i in range(camera_count)]
         inertial = writer.add_connection('/imu0', Imu.__msgtype__, typestore=store)
         def write_imu(t, v):
             covariance = np.zeros(9, dtype=np.float64)
@@ -179,7 +228,7 @@ def bag(source, destination, offset):
             while current and current[0] <= t:
                 write_imu(*current)
                 current = next(samples, None)
-            for i, pixels in enumerate((left, right)):
+            for i, pixels in enumerate((left, right)[:camera_count]):
                 msg = Image(header(t, f'cam{i}'), h[3], h[2], 'mono8', 0, h[2], np.frombuffer(pixels, dtype=np.uint8))
                 writer.write(cams[i], t, store.serialize_ros1(msg, Image.__msgtype__))
         while current:
@@ -192,8 +241,8 @@ def export(source, output, calibration_path=None, offset_override=None, write_ba
         raise ValueError(f'Calibration file missing: {calibration_path}')
     calibration_path = calibration_path or source / 'calibration.yaml'
     calibration = yaml.safe_load(calibration_path.read_text()) if calibration_path.exists() else None
-    if calibration is not None and (not isinstance(calibration, dict) or len(calibration.get('cameras', [])) != 2):
-        raise ValueError('Expected stereo SchurVINS calibration')
+    if calibration is not None and (not isinstance(calibration, dict) or not isinstance(calibration.get('cameras'), list)):
+        raise ValueError('Expected SchurVINS camera calibration')
     replay_ready = calibration is not None and calibration.get('imu_params', {}).get('input_domain') == 'raw_si'
     if calibration is not None and not replay_ready and offset_override != 0:
         raise ValueError('Calibration input domain must be raw_si; use --calibration with a newly exported or migrated configuration')
@@ -203,7 +252,10 @@ def export(source, output, calibration_path=None, offset_override=None, write_ba
     if abs(offset) > 10**9:
         raise ValueError('Camera offset must be within +/-1 second')
     report = validate(source, offset)
+    camera_count = report['camera_count']
     if calibration is not None:
+        if len(calibration['cameras']) != camera_count:
+            raise ValueError('Calibration camera count differs from capture')
         for item in calibration['cameras']:
             camera = item.get('camera', {})
             if [camera.get('image_width'), camera.get('image_height')] != report['resolution']:
@@ -213,26 +265,30 @@ def export(source, output, calibration_path=None, offset_override=None, write_ba
         import numpy
     output.mkdir(parents=False, exist_ok=False)
     (output / 'INCOMPLETE').write_text('Export in progress\n')
-    for cam in ('cam0', 'cam1'):
+    cameras = [f'cam{i}' for i in range(camera_count)]
+    for cam in cameras:
         (output / 'mav0' / cam / 'data').mkdir(parents=True)
     (output / 'mav0/imu0').mkdir()
-    with (output / 'stereo.csv').open('w') as stereo, \
-         (output / 'mav0/cam0/data.csv').open('w') as c0, \
-         (output / 'mav0/cam1/data.csv').open('w') as c1, \
-         (output / 'frames.csv').open('w') as raw:
-        stereo.write('#timestamp_ns,left_image,right_image\n')
-        for f in (c0, c1):
+    with ExitStack() as files:
+        csv_files = [files.enter_context((output / 'mav0' / cam / 'data.csv').open('w')) for cam in cameras]
+        raw = files.enter_context((output / 'frames.csv').open('w'))
+        stereo = None
+        if camera_count == 2:
+            stereo = files.enter_context((output / 'stereo.csv').open('w'))
+            stereo.write('#timestamp_ns,left_image,right_image\n')
+        for f in csv_files:
             f.write('#timestamp [ns],filename\n')
         raw.write('#export_ns,sequence,left_pts_ns,right_pts_ns,left_ref,right_ref,flags\n')
         for h, left, right in frames(source):
             t = h[5]+offset
             names = []
-            for i, pixels in enumerate((left, right)):
-                path = f'mav0/cam{i}/data/{t}.png'
+            for cam, pixels in zip(cameras, (left, right)):
+                path = f'mav0/{cam}/data/{t}.png'
                 (output / path).write_bytes(png(pixels, h[2], h[3]))
                 names.append(path)
-            stereo.write(f'{t},{names[0]},{names[1]}\n')
-            for f in (c0, c1):
+            if stereo:
+                stereo.write(f'{t},{names[0]},{names[1]}\n')
+            for f in csv_files:
                 f.write(f'{t},{t}.png\n')
             raw.write(','.join(map(str, (t, *h[4:10])))+'\n')
     with (output / 'imu.csv').open('w') as imu:
@@ -246,15 +302,16 @@ def export(source, output, calibration_path=None, offset_override=None, write_ba
         calibration['live_camera_time_offset_ns'] = 0
         calibration.setdefault('imu_params', {})['delay_imu_cam'] = 0.0
         (output / 'replay.yaml').write_text(yaml.safe_dump(calibration, sort_keys=False))
-    for name in ('imu-source.yaml', 'camera-config.yaml', 'sensor_cfg.ini', 'metadata.yaml'):
+    for name in ('imu-source.yaml', 'camera-config.yaml', 'camera.conf', 'sensor_cfg.ini', 'metadata.yaml'):
         if (source / name).exists():
             shutil.copyfile(source / name, output / ('capture-'+name if name == 'metadata.yaml' else name))
     if write_bag:
-        bag(source, output / 'dataset.bag', offset)
+        bag(source, output / 'dataset.bag', offset, camera_count)
     report.update(schur_replay_ready=replay_ready, image_orientation='original, not rectified or rotated',
-                  stereo_timestamps='both use cam0 PTS plus offset; raw left/right PTS in frames.csv',
                   imu='nominal raw SI; replay applies configured intrinsics once', imu_value_domain='raw_si',
-                  bag_topics=['/cam0/image_raw', '/cam1/image_raw', '/imu0'] if write_bag else [])
+                  bag_topics=[*(f'/{cam}/image_raw' for cam in cameras), '/imu0'] if write_bag else [])
+    if camera_count == 2:
+        report['stereo_timestamps'] = 'both use cam0 PTS plus offset; raw left/right PTS in frames.csv'
     (output / 'export.json').write_text(json.dumps(report, indent=2)+'\n')
     (output / 'INCOMPLETE').rename(output / 'COMPLETE')
     return report

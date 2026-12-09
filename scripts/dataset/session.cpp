@@ -1,11 +1,12 @@
 #include "writer.hpp"
 #include "session.hpp"
 #include "preview.hpp"
-#include "tide_cam_internal.h"
+#include "tide_cam_recording.hpp"
 #include <future>
 #include <sstream>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/prctl.h>
 
@@ -61,6 +62,7 @@ struct Shared {
  std::deque<ImuSample> history;
  uint64_t pairs=0,first=0,last=0,duration=0,captured=0;
  bool stop=false,exit=false,complete=false;
+ unsigned camera_count=2;
  uint32_t exposure_max_us=500;
 };
 std::string status(const Shared& s,bool ok,const std::string& error) {
@@ -105,8 +107,9 @@ class Control {
      std::string command=request["command"].as<std::string>();
      if (command=="start") {
       if (shared_.state!="preview") throw std::runtime_error("Recorder is busy");
-      if (!shared_.latest.left_ns || !shared_.latest.right_ns)
-       throw std::runtime_error("Recording requires frames from both cameras; single-camera preview is available");
+      if (!shared_.latest.left_ns || (shared_.camera_count==2 && !shared_.latest.right_ns))
+       throw std::runtime_error(shared_.camera_count==2 ?
+        "Recording requires frames from both cameras; single-camera preview is available" : "Recording requires camera frames");
       std::string path=request["output"].as<std::string>();
       if (path.empty() || path[0]!='/' || path.find('\0')!=std::string::npos) throw std::runtime_error("Expected an absolute new output directory");
       uint64_t seconds=request["seconds"]?request["seconds"].as<uint64_t>():0;
@@ -188,8 +191,10 @@ int datasetRelay(int argc,char** argv) {
 int datasetSession(int argc,char** argv) {
  try {
   std::string socketPath="/run/tidesense-record.sock",device="auto",httpToken;
-  tide_cam_config config; tide_cam_config_init(&config, sizeof(config)); config.queue=TIDE_CAM_FIFO; config.buffer_count=8;
-  config.allow_partial=1;
+  const auto profile=tideRecordingProfile();
+  auto config=profile.camera;
+  const auto& caps=profile.caps;
+  const double camera_hz=double(caps.hardware_sync_fps.num)/caps.hardware_sync_fps.den;
   loadCameraSettings(config);
   for (int i=1;i<argc;i+=2) {
    if (i+1>=argc) throw std::runtime_error("Missing session option value");
@@ -209,17 +214,18 @@ int datasetSession(int argc,char** argv) {
   if (parent==1 || getppid()!=parent || interrupted) return 0;
   ConsoleLevel console;
   Shared shared;
+  shared.camera_count=caps.camera_count;
   shared.exposure_max_us=config.exposure_max_us;
   // Keep VPSS/VENC resources valid until PreviewServer has been destroyed.
-  TideCamera camera(config, tide_cam_open_retaining_media); LivePair pair;
+  TideCamera camera(config, tideCamOpenForPreview); LivePair pair;
   if (!camera.next(pair,interrupted)) return 1;
-  PreviewServer preview(config,httpToken);shared.preview=&preview;
+  PreviewServer preview(config,httpToken,caps.camera_count);shared.preview=&preview;
   Control control(shared,socketPath);
-  LiveImu imu(device);
+  TideRecordingImu imu(device);
   std::unique_ptr<Writer> writer;
   std::future<std::string> finishing;
-  uint64_t first=0,last=0,previousImu=0,startBoundary=0,sequence=0;
-  uint32_t leftRef=0,rightRef=0;
+  uint64_t first=0,last=0,previousImu=0,startBoundary=0;
+  CameraHeader previous{};
   auto finalize=[&](const std::string& reason) {
    if (!writer) return;
    { std::lock_guard<std::mutex> lock(shared.mutex); shared.state="finalizing"; shared.stop=false; }
@@ -248,8 +254,8 @@ int datasetSession(int argc,char** argv) {
      std::lock_guard<std::mutex> lock(shared.mutex); shared.state="preview"; shared.complete=error.empty(); shared.error=error;
     }
     if (exit) break;
-    if (pair.left.empty() || pair.right.empty()) {
-     const std::string reason="Recording requires frames from both cameras";
+    if (pair.left.empty() || (caps.camera_count==2 && pair.right.empty())) {
+     const std::string reason=caps.camera_count==1?"Recording requires camera frames":"Recording requires frames from both cameras";
      if (!pending.empty()) {
       std::lock_guard<std::mutex> lock(shared.mutex);shared.state="preview";shared.error=reason;
      }
@@ -258,11 +264,14 @@ int datasetSession(int argc,char** argv) {
     }
     if (!pending.empty()) {
      try {
-      writer.reset(new Writer(pending,64,config));
+      writer.reset(new Writer(pending,profile.writer_capacity,config,caps.camera_count,camera_hz,
+                              profile.imu_hz,profile.camera_gap_limit_ns));
       auto captureConfig=cameraConfiguration(config);
       { std::lock_guard<std::mutex> lock(shared.mutex); captureConfig["recording_id"]=shared.id; }
       yaml(pending+"/camera-config.yaml",captureConfig); yaml(pending+"/imu-source.yaml",imu.recordingMetadata());
-      startBoundary=now(); first=last=previousImu=sequence=0;
+      const char* settings=std::getenv("TIDE_CAM_CONFIG_PATH");
+      if (settings && access(settings,R_OK)==0) snapshot(settings,pending+"/camera.conf");
+      startBoundary=now(); first=last=previousImu=0;
       std::lock_guard<std::mutex> lock(shared.mutex); shared.path=pending; shared.pairs=shared.first=shared.last=0;
      } catch (const std::exception& e) {
       writer.reset(); std::lock_guard<std::mutex> lock(shared.mutex); shared.state="preview"; shared.error=e.what();
@@ -271,8 +280,12 @@ int datasetSession(int argc,char** argv) {
     if (stop) finalize("");
     if (!writer || pair.header.left_ns<startBoundary) continue;
     const auto h=pair.header;
-    if (last && (h.sequence!=sequence+1 || h.left_ns-last>75000000 || uint32_t(h.left_ref-leftRef)!=1 || uint32_t(h.right_ref-rightRef)!=1))
-     throw std::runtime_error("Recording camera discontinuity");
+    if (last) {
+     const auto step=sourceFrameStep(previous,h,caps.camera_count);
+     const bool strict=config.queue==TIDE_CAM_FIFO;
+     if ((strict && step!=1) || h.left_ns<=last || h.left_ns-last>profile.camera_gap_limit_ns)
+      throw std::runtime_error("Recording camera discontinuity");
+    }
     if (!first) {
      std::lock_guard<std::mutex> lock(shared.mutex);
      samples.assign(shared.history.begin(),shared.history.end());
@@ -284,7 +297,7 @@ int datasetSession(int argc,char** argv) {
     }
     if (samples.empty() || samples.back().stamp_ns<=h.left_ns) throw std::runtime_error("Missing final IMU coverage");
     if (!first) first=h.left_ns;
-    last=h.left_ns; sequence=h.sequence; leftRef=h.left_ref; rightRef=h.right_ref;
+    last=h.left_ns; previous=h;
     writer->submit(std::move(pair),std::move(samples));
     uint64_t seconds;
     { std::lock_guard<std::mutex> lock(shared.mutex); shared.state="recording"; ++shared.pairs; shared.first=first; shared.last=last; seconds=shared.duration; }

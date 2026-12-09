@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <fcntl.h>
 #include <fstream>
+#include <glob.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/file.h>
@@ -36,8 +37,21 @@ LiveImu::LiveImu(const std::string& requested, std::function<void(const ImuSampl
  std::string device=requested;
  if (device == "auto") {
   const char* resolved=std::getenv("SCHUR_IMU_DEVICE");
-  if (!resolved) throw std::runtime_error("Use run.sh with auto, or specify /dev/iio:deviceN");
-  device=resolved;
+  if (resolved && *resolved) device=resolved;
+  else {
+   glob_t paths{};
+   if (!glob("/sys/bus/iio/devices/iio:device*", 0, nullptr, &paths)) {
+    for (size_t i=0;i<paths.gl_pathc;++i) {
+     std::string path=paths.gl_pathv[i], name;
+     std::ifstream(path+"/name") >> name;
+     if (name!="sc7u22") continue;
+     device="/dev/"+path.substr(path.rfind('/')+1);
+     break;
+    }
+   }
+   globfree(&paths);
+   if (device=="auto") throw std::runtime_error("Cannot find SC7U22 IIO device");
+  }
  }
  fd_=open(device.c_str(),O_RDONLY|O_NONBLOCK|O_CLOEXEC);
  if (fd_<0) throw std::runtime_error("Cannot open IMU " + device + ": " + strerror(errno));
