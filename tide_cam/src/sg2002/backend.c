@@ -6,6 +6,7 @@
 #include "ov9281_orientation.h"
 #include "jpeg.h"
 #include "raw.h"
+#include "fsin_reader.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
@@ -17,6 +18,7 @@
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -35,8 +37,11 @@ struct tide_cam_backend {
     int read_timeout_ms, rate_pending;
     char iio[PATH_MAX];
     int edge_fd, edge_enabled;
+    tide_fsin_reader fsin_reader;
     uint32_t edge_count;
     uint64_t edge_sequence, edges[FSIN_HISTORY], last_fsin, exposure_ns;
+    int pwm_owned, pwm_pending, fsin_resync;
+    unsigned pwm_rate;
     tide_jpeg *jpeg;
     tide_raw_capture *raw;
 };
@@ -171,7 +176,9 @@ static int open_fsin_input(tide_cam_backend *b, char *error)
                     !fcntl(b->edge_fd, F_SETFL, O_NONBLOCK) &&
                     !write_attr(b->iio, FSIN_EVENT, 1)) {
                     b->edge_enabled = 1;
-                    status = TIDE_CAM_OK;
+                    int rc = tide_fsin_reader_start(&b->fsin_reader, b->edge_fd);
+                    if (!rc) status = TIDE_CAM_OK;
+                    else fprintf(stderr, "FSIN reader thread failed: %d\n", rc);
                 }
                 close(fd);
             }
@@ -187,21 +194,39 @@ static int open_fsin_input(tide_cam_backend *b, char *error)
 static int read_fsin_edges(tide_cam_backend *b, char *error)
 {
     for (;;) {
-        struct iio_event_data event;
-        ssize_t n = read(b->edge_fd, &event, sizeof(event));
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && errno == EAGAIN) return TIDE_CAM_OK;
-        if (n != sizeof(event) || event.timestamp <= 0)
-            return sdk_error(error, "Read FSIN input event", -1);
+        tide_fsin_event item;
+        uint64_t dropped = 0;
+        int rc = tide_fsin_reader_next(&b->fsin_reader, &item, &dropped);
+        if (rc < 0) {
+            snprintf(error, TIDE_CAM_ERROR_SIZE, "FSIN reader error or queue overflow (dropped=%llu)",
+                     (unsigned long long)dropped);
+            return TIDE_CAM_IO;
+        }
+        if (!rc) return TIDE_CAM_OK;
+        struct iio_event_data event = item.event;
+        if (event.timestamp <= 0) return sdk_error(error, "Invalid FSIN timestamp", -1);
         uint64_t stamp = (uint64_t)event.timestamp;
         uint64_t prev = b->edges[b->edge_sequence % FSIN_HISTORY];
         if (prev && (stamp <= prev || stamp - prev > b->period_ns * 3 / 2 ||
                      stamp - prev < b->period_ns / 2)) {
-            if (b->sequence) {
-                snprintf(error, TIDE_CAM_ERROR_SIZE, "FSIN input timestamp discontinuity");
+            uint64_t gap = stamp > prev ? stamp - prev : 0;
+            uint64_t periods = (gap + b->period_ns / 2) / b->period_ns;
+            if (stamp > prev && b->raw && b->config.queue == TIDE_CAM_FIFO_DROP_OLDEST &&
+                periods <= 64) {
+                uint64_t missing = periods > 1 ? periods - 1 : 0;
+                fprintf(stderr, "FSIN discontinuity: estimated_missing=%llu from_ns=%llu to_ns=%llu gap_ns=%llu\n",
+                        (unsigned long long)missing, (unsigned long long)prev,
+                        (unsigned long long)stamp, (unsigned long long)gap);
+                b->edge_sequence += missing;
+                b->fsin_resync = 1;
+                b->edge_count = 0;
+            } else if (b->sequence) {
+                snprintf(error, TIDE_CAM_ERROR_SIZE, "FSIN input timestamp discontinuity: interval %llu ns",
+                         (unsigned long long)gap);
                 return TIDE_CAM_DISCONTINUITY;
+            } else {
+                b->edge_count = 0;
             }
-            b->edge_count = 0; /* Start a fresh history after the startup rate settles. */
         }
         b->edges[++b->edge_sequence % FSIN_HISTORY] = stamp;
         if (b->edge_count < FSIN_HISTORY) ++b->edge_count;
@@ -215,6 +240,18 @@ static uint64_t find_edge(const tide_cam_backend *b, uint64_t stamp)
         if (b->edges[seq % FSIN_HISTORY] <= stamp) return seq;
     }
     return 0;
+}
+
+static int fsin_cadence_stable(const tide_cam_backend *b)
+{
+    if (b->edge_count < 4) return 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        uint64_t current = b->edges[(b->edge_sequence - i) % FSIN_HISTORY];
+        uint64_t previous = b->edges[(b->edge_sequence - i - 1) % FSIN_HISTORY];
+        if (current <= previous || current - previous < b->period_ns * 97 / 100 ||
+            current - previous > b->period_ns * 103 / 100) return 0;
+    }
+    return 1;
 }
 
 int tide_backend_caps(tide_cam_caps *caps)
@@ -268,10 +305,33 @@ static int release_native(tide_cam_backend *b, int pipe, char *error)
     return TIDE_CAM_OK;
 }
 
+static int pwm_fsin(const char *action, unsigned fps)
+{
+    char rate[8];
+    snprintf(rate, sizeof(rate), "%u", fps);
+    pid_t child = fork();
+    if (child < 0) return -1;
+    if (!child) {
+        execl("/mnt/data/tidesense-uvc/fsin_pwm.sh", "fsin_pwm.sh", action, rate, (char *)NULL);
+        _exit(127);
+    }
+    int status;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+}
+
 int tide_backend_stop(tide_cam_backend *b, char *error)
 {
     if (!b) return TIDE_CAM_OK;
     int result = TIDE_CAM_OK;
+    if (b->pwm_owned) {
+        if (pwm_fsin("stop", 0)) {
+            snprintf(error, TIDE_CAM_ERROR_SIZE, "Cannot stop PWM FSIN");
+            result = TIDE_CAM_IO;
+        } else b->pwm_owned = 0;
+    }
     if (b->fsin_owned) result = fsin(b, -1, error);
     b->fsin_owned = 0;
     if (b->jpeg && (b->held[0] || b->held[1])) {
@@ -298,6 +358,7 @@ int tide_backend_stop(tide_cam_backend *b, char *error)
         tide_raw_close(b->raw);
         b->raw = NULL;
     }
+    tide_fsin_reader_stop(&b->fsin_reader);
     if (b->edge_enabled) {
         if (write_attr(b->iio, FSIN_EVENT, 0)) {
             if (!result) result = sdk_error(error, "Disable FSIN input event", -1);
@@ -332,6 +393,7 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
     int sensor_sync = config->sync == TIDE_CAM_SYNC_SENSOR_MASTER;
     tide_cam_rate rate = config->sync == TIDE_CAM_SYNC_HARDWARE ? caps.hardware_sync_fps : config->fps;
     int high_rate = (uint64_t)rate.num > 60ULL * rate.den;
+    int pwm_sync = sensor_sync && high_rate && getenv("TIDESENSE_SOC_PWM") != NULL;
     int raw8 = config->mode.width == 640 &&
         ((config->mode.height == 480 && rate.num == 180ULL * rate.den) ||
          (config->mode.height == 400 && rate.num == 210ULL * rate.den));
@@ -404,7 +466,7 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
         ini.MipiDev[p] = p;
         ini.u8HwSync[p] = config->sync == TIDE_CAM_SYNC_HARDWARE;
         if (sensor_sync)
-            ini.u8HwSync[p] = (uint32_t)p == config->master_camera_id ?
+            ini.u8HwSync[p] = !pwm_sync && (uint32_t)p == config->master_camera_id ?
                 OV9281_SYNC_MASTER : OV9281_SYNC_SLAVE;
         memcpy(ini.as16LaneId[p], lanes[p], sizeof(lanes[p]));
         /* RX0 produces scrambled rows with both data lanes in the high-rate
@@ -461,6 +523,18 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
         unsigned master = config->master_camera_id, slave = 1 - master;
         ov9281_standby(master);
         ov9281_standby(slave);
+        if (pwm_sync) {
+            /* Keep external frame sync enabled while allowing the sensor's
+             * normal internal exposure reset in the dual-slave setup. */
+            for (int eye = 0; eye < 2; ++eye) {
+                TRY(ov9281_write_register(eye, 0x3823, 0x20));
+                if (ov9281_read_register(eye, 0x3823) != 0x20) {
+                    snprintf(error, TIDE_CAM_ERROR_SIZE, "Cannot verify PWM sync mode for camera %d", eye);
+                    status = TIDE_CAM_IO;
+                    goto fail;
+                }
+            }
+        }
         const OV9281_MODE_S *mode = ov9281_get_mode(master);
         uint32_t lines = raw8_exposure_lines(mode, config->exposure_max_us, period_ns);
         if (!lines) {
@@ -477,6 +551,9 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
         if (status) goto fail;
         ov9281_restart(slave);
         ov9281_restart(master);
+        /* Do not trigger frames until the capture worker is scheduled and
+         * ready to drain RAW buffers. IIO is already open and being read. */
+        if (pwm_sync) { b->pwm_pending = 1; b->pwm_rate = rate.num / rate.den; }
     }
     if (config->jpeg_quality) {
         status = tide_jpeg_open(config, &b->jpeg, error);
@@ -579,6 +656,15 @@ static int read_partial(tide_cam_backend *b, tide_cam_frame_set *out, uint8_t *p
 
 int tide_backend_read(tide_cam_backend *b, tide_cam_frame_set *out, uint8_t *pixels, char *error)
 {
+    if (b->pwm_pending) {
+        if (pwm_fsin("start", b->pwm_rate)) {
+            snprintf(error, TIDE_CAM_ERROR_SIZE, "Cannot start PWM FSIN");
+            return TIDE_CAM_IO;
+        }
+        b->pwm_pending = 0;
+        b->pwm_owned = 1;
+        b->progress_ns = monotonic_ns();
+    }
     if (b->config.allow_partial) return read_partial(b, out, pixels, error);
     if (b->edge_enabled) {
         int ret = read_fsin_edges(b, error);
@@ -635,17 +721,12 @@ int tide_backend_read(tide_cam_backend *b, tide_cam_frame_set *out, uint8_t *pix
                 (b->raw && (left_phase < b->period_ns - guard || right_phase < b->period_ns - guard)))
                 discard = 3;
         }
-        if (!discard && !b->sequence) {
+        if (!discard && (!b->sequence || b->fsin_resync)) {
             /* Confirm the startup cadence over several edges. The running
              * stream checks missing edges separately in read_fsin_edges. */
-            if (b->edge_count < 4) {
+            if (!fsin_cadence_stable(b) || (b->fsin_resync && lhs < b->edge_sequence - 3))
                 discard = 3;
-            } else {
-                uint64_t span = b->edges[b->edge_sequence % FSIN_HISTORY] -
-                    b->edges[(b->edge_sequence - 3) % FSIN_HISTORY];
-                if (span < b->period_ns * 291 / 100 || span > b->period_ns * 309 / 100)
-                    discard = 3;
-            }
+            else b->fsin_resync = 0;
         }
     } else if (skew > limit) {
         discard = left < right ? 1 : 2;

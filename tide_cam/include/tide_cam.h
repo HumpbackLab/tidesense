@@ -42,7 +42,7 @@ typedef enum {
 typedef enum { TIDE_CAM_CLOCK_MONOTONIC = 1 } tide_cam_clock;
 typedef enum {
     TIDE_CAM_TIMESTAMP_VI_ARRIVAL = 1,
-    TIDE_CAM_TIMESTAMP_VI_SOF = 2
+    TIDE_CAM_TIMESTAMP_VI_SOF = 2 /* Kernel CLOCK_MONOTONIC sampled in the VI SOF interrupt; not a hardware latch. */
 } tide_cam_timestamp_kind;
 
 typedef struct {
@@ -114,7 +114,9 @@ typedef struct {
     tide_cam_timestamp_kind timestamp_kind;
     tide_cam_frame frames[TIDE_CAM_MAX_CAMERAS];
     /* Only populated in SENSOR_MASTER mode. FSIN is the observed edge in
-     * CLOCK_MONOTONIC. Exposure duration does not locate the exposure midpoint. */
+     * CLOCK_MONOTONIC. Sequence gaps may be estimated after lost/delayed IIO
+     * events, and do not prove the exact number of electrical pulses. Exposure
+     * duration does not locate the exposure midpoint. */
     uint64_t fsin_sequence, fsin_timestamp_ns, exposure_ns;
 } tide_cam_frame_set;
 

@@ -39,8 +39,10 @@ SG2002 VI → 缓存失效 → 一次复制到库的缓冲池 → 帧引用 → 
 ```
 
 每颗相机的 `timestamp_ns` 为 `CLOCK_MONOTONIC` 纳秒。普通路径记录 VI 到达时间，
-高速前端 DMA 路径记录 VI 帧起始时间（`TIDE_CAM_TIMESTAMP_VI_SOF`）。帧组时间取左目的 VI 时间，
-保留两路各自时间戳，`sensor_sequence` 保留各路 VI `u32TimeRef`，组 `sequence` 从 1 递增。
+高速前端 DMA 路径记录 VI 帧起始时间（`TIDE_CAM_TIMESTAMP_VI_SOF`）。这个时间由内核在处理
+VI 帧起始中断时读取 `CLOCK_MONOTONIC`，并非硬件锁存时间，可能受中断延迟影响。
+帧组时间取左目的 VI 时间，保留两路各自时间戳；`sensor_sequence` 保留各路 VI `u32TimeRef`，
+组 `sequence` 从 1 递增。
 
 默认硬件同步由 SC7U22 INT1 每 10 次中断触发 FSIN，要求加速度计和陀螺仪均为 200 Hz；
 库直接操作内核 sysfs，

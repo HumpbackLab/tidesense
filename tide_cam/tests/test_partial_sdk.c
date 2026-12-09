@@ -168,9 +168,17 @@ int main(void)
     assert(!pipe2(events, O_NONBLOCK));
     synced.edge_fd = events[0];
     synced.edge_enabled = 1;
+    assert(!tide_fsin_reader_start(&synced.fsin_reader, events[0]));
     for (int i = 0; i < 4; ++i) {
         struct iio_event_data edge = {.timestamp = 890000000 + i * 50000000};
         assert(write(events[1], &edge, sizeof(edge)) == sizeof(edge));
+    }
+    for (int i = 0; i < 1000; ++i) {
+        pthread_mutex_lock(&synced.fsin_reader.lock);
+        unsigned count = synced.fsin_reader.count;
+        pthread_mutex_unlock(&synced.fsin_reader.lock);
+        if (count >= 4) break;
+        usleep(1000);
     }
     assert(!tide_backend_read(&synced, &frames, pixels, error));
     assert(frames.fsin_sequence == 4 && frames.fsin_timestamp_ns == 1040000000);
@@ -178,9 +186,81 @@ int main(void)
     /* A missing edge makes the next frame ambiguous, even with close VI PTSes. */
     struct iio_event_data skipped = {.timestamp = 1140000000};
     assert(write(events[1], &skipped, sizeof(skipped)) == sizeof(skipped));
+    for (int i = 0; i < 1000; ++i) {
+        pthread_mutex_lock(&synced.fsin_reader.lock);
+        unsigned count = synced.fsin_reader.count;
+        pthread_mutex_unlock(&synced.fsin_reader.lock);
+        if (count) break;
+        usleep(1000);
+    }
     assert(tide_backend_read(&synced, &frames, pixels, error) == TIDE_CAM_DISCONTINUITY);
+    tide_fsin_reader_stop(&synced.fsin_reader);
     close(events[0]);
     close(events[1]);
+
+    /* An ambiguous short edge starts a fresh history; it is not guessed away. */
+    tide_cam_backend recovered = {0};
+    recovered.period_ns = 4761904;
+    recovered.sequence = 100;
+    recovered.config.queue = TIDE_CAM_FIFO_DROP_OLDEST;
+    recovered.raw = (tide_raw_capture *)(uintptr_t)1;
+    recovered.edge_sequence = 4;
+    recovered.edge_count = 4;
+    for (unsigned i = 1; i <= 4; ++i)
+        recovered.edges[i] = 1000000000ULL + i * recovered.period_ns;
+    assert(!pthread_mutex_init(&recovered.fsin_reader.lock, NULL));
+    uint64_t anchor = recovered.edges[4];
+    uint64_t stamps[] = {anchor + 18607000, anchor + 19053000,
+                         anchor + 19053000 + 4761904,
+                         anchor + 19053000 + 2 * 4761904,
+                         anchor + 19053000 + 3 * 4761904};
+    for (unsigned i = 0; i < sizeof(stamps) / sizeof(stamps[0]); ++i) {
+        recovered.fsin_reader.queue[i].event.timestamp = stamps[i];
+        recovered.fsin_reader.count++;
+    }
+    assert(!read_fsin_edges(&recovered, error));
+    assert(recovered.edges[9] == stamps[1]);
+    assert(recovered.edge_count == 4 && recovered.fsin_resync);
+    assert(fsin_cadence_stable(&recovered));
+    /* A correct aggregate span must not hide irregular individual edges. */
+    uint64_t last = recovered.edges[recovered.edge_sequence % FSIN_HISTORY];
+    recovered.edges[(recovered.edge_sequence - 1) % FSIN_HISTORY] = last - recovered.period_ns / 2;
+    assert(!fsin_cadence_stable(&recovered));
+    pthread_mutex_destroy(&recovered.fsin_reader.lock);
+    tide_cam_backend delayed = {0};
+    delayed.period_ns = 4761904;
+    delayed.sequence = 100;
+    delayed.config.queue = TIDE_CAM_FIFO_DROP_OLDEST;
+    delayed.raw = (tide_raw_capture *)(uintptr_t)1;
+    delayed.edge_sequence = 1;
+    delayed.edge_count = 1;
+    delayed.edges[1] = 1000000000ULL;
+    assert(!pthread_mutex_init(&delayed.fsin_reader.lock, NULL));
+    delayed.fsin_reader.queue[0].event.timestamp = 1010859760ULL;
+    delayed.fsin_reader.count = 1;
+    assert(!read_fsin_edges(&delayed, error));
+    assert(delayed.fsin_resync);
+    assert(delayed.edge_count == 1 && delayed.edge_sequence == 3);
+    pthread_mutex_destroy(&delayed.fsin_reader.lock);
+    tide_cam_backend ambiguous = {0};
+    ambiguous.period_ns = 4761904;
+    ambiguous.sequence = 100;
+    ambiguous.config.queue = TIDE_CAM_FIFO_DROP_OLDEST;
+    ambiguous.raw = (tide_raw_capture *)(uintptr_t)1;
+    ambiguous.edge_sequence = 1;
+    ambiguous.edge_count = 1;
+    ambiguous.edges[1] = 1000000000ULL;
+    assert(!pthread_mutex_init(&ambiguous.fsin_reader.lock, NULL));
+    uint64_t ambiguous_stamps[] = {1007303320ULL, 1009523808ULL,
+        1014285712ULL, 1019047616ULL, 1023809520ULL};
+    for (unsigned i = 0; i < sizeof(ambiguous_stamps) / sizeof(ambiguous_stamps[0]); ++i) {
+        ambiguous.fsin_reader.queue[i].event.timestamp = ambiguous_stamps[i];
+        ambiguous.fsin_reader.count++;
+    }
+    assert(!read_fsin_edges(&ambiguous, error));
+    assert(ambiguous.edge_count == 4 && ambiguous.fsin_resync);
+    assert(ambiguous.edges[4] == ambiguous_stamps[1]);
+    pthread_mutex_destroy(&ambiguous.fsin_reader.lock);
     puts("SG2002 partial preview: left/right/both, recovery, release and strict stereo passed");
     return 0;
 }
