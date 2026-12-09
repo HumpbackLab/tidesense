@@ -34,6 +34,8 @@ cd /mnt/data/tidesense-dataset
 
 相机曝光上限可通过设备 `/mnt/data/tide-configurator/camera.conf` 调整，修改后重启采集生效。原始图像不旋转、不缩放、不去畸变；IMU 保存标称 SI 单位，不预先应用 VIO 的 IMU 内参。
 
+录制器的 `--camera-profile` 报告板端支持的采集尺寸、默认模式和相机与 IMU 采样率。预览编码和 IMU 探测由 `tide_cam` 的录制接口处理。Nano 使用 CV610 VENC，TideSense 使用 SG2002 VPSS/VENC。
+
 ## 文件与完整性
 
 主要输出包括 `frames.bin`、`imu.csv`、`camera-config.yaml`、`imu-source.yaml` 和 `metadata.yaml`。每组图像经逐行 uint8 差分和 Zstandard 无损压缩后写入 `frames.bin`，附带校验和。压缩和写盘在独立线程执行。写盘队列耗尽时会报错并留下 `INCOMPLETE`。

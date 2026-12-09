@@ -1,5 +1,5 @@
 #include "preview.hpp"
-#include "preview_encoder.hpp"
+#include "tide_cam_recording.hpp"
 #include "downloads.hpp"
 #include <algorithm>
 #include <atomic>
@@ -35,13 +35,16 @@ struct PreviewServer::Impl {
  int listener=-1;std::atomic<bool> done{false};std::atomic<unsigned> clients{0};
  std::thread encoderThread,httpThread;
  unsigned inputWidth=0,inputHeight=0;
- std::unique_ptr<PreviewEncoder> encoder;
+ std::unique_ptr<TidePreviewEncoder> encoder;
  std::unique_ptr<Downloads> downloads;
  Impl(const tide_cam_config& config,const std::string& token,unsigned camera_count):path("/"+token) {
   if(token.size()!=32 || token.find_first_not_of("0123456789abcdef")!=std::string::npos)
    throw std::runtime_error("Expected 32 hex digits for HTTP preview token");
   inputWidth=config.mode.width;inputHeight=config.mode.height;
-  info.width=camera_count*std::min(inputWidth,640u);info.height=inputWidth?((inputHeight*std::min(inputWidth,640u)/inputWidth+1)&~1u):0;
+  if (inputWidth) {
+   const auto mode=TidePreviewEncoder::outputMode(inputWidth,inputHeight,camera_count);
+   info.width=mode.width;info.height=mode.height;
+  }
   listener=socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0);
   if(listener<0) throw std::runtime_error("Cannot create preview HTTP socket");
   sockaddr_in address{};address.sin_family=AF_INET;address.sin_addr.s_addr=htonl(INADDR_ANY);
@@ -76,13 +79,17 @@ struct PreviewServer::Impl {
    previous=pair.header.sequence;next=monotonicNs()+(busy?500000000ULL:200000000ULL);
    try {
     uint64_t cpu=monotonicNs(CLOCK_THREAD_CPUTIME_ID);
-    if(!encoder)encoder.reset(new PreviewEncoder(inputWidth,inputHeight));
-    auto frame=std::make_shared<Frame>();frame->jpeg=encoder->encode(pair);
+    if(!encoder)encoder.reset(new TidePreviewEncoder(inputWidth,inputHeight));
+    const TidePreviewFrame input{pair.header.width,pair.header.height,pair.header.sequence,
+     pair.header.left_ns?pair.header.left_ns:pair.header.right_ns,
+     {{pair.left.data,pair.left.step[0]},{pair.right.data,pair.right.step[0]}}};
+    auto frame=std::make_shared<Frame>();frame->jpeg=encoder->encode(input);
     frame->sequence=pair.header.sequence;frame->stamp=pair.header.left_ns?pair.header.left_ns:pair.header.right_ns;
     double elapsed=(monotonicNs(CLOCK_THREAD_CPUTIME_ID)-cpu)*1e-6;
     std::lock_guard<std::mutex> lock(mutex);encoded=std::move(frame);
     info.sequence=encoded->sequence;++info.frames;info.bytes+=encoded->jpeg.size();info.cpu_ms+=elapsed;info.error.clear();
    } catch(const std::exception& e) {
+    encoder.reset();
     std::lock_guard<std::mutex> lock(mutex);info.error=e.what();encoded.reset();
    }
   }

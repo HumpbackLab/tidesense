@@ -57,7 +57,7 @@ def main():
             raise RuntimeError("Build micro-ROS first: scripts/schurvins/micro_ros/build.sh")
         micro_flags = ["-DSCHUR_WITH_MICRO_ROS=1", f"-I{micro / 'include'}"]
         micro_flags += [f"-I{p}" for p in sorted((micro / "include").iterdir()) if p.is_dir()]
-    sources = [HERE / "run_live.cpp", sensor / "live_camera.cpp", sensor / "live_imu.cpp", sensor / "micro_ros_bridge.cpp"]
+    sources = [HERE / "run_live.cpp", sensor / "live_camera.cpp", sensor / "../../tide_cam/recording/sg2002/live_imu.cpp", sensor / "micro_ros_bridge.cpp"]
     objects = []
     for path in sources:
         obj = objects_dir / (path.stem + ".o")

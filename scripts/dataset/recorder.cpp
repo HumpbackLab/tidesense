@@ -1,35 +1,45 @@
-#include "session.hpp"
-#ifdef TIDE_DATASET_NANO
-#include <iostream>
-#include <string>
-#else
 #include "writer.hpp"
-#endif
+#include "tide_cam_recording.hpp"
+#include "session.hpp"
+int cameraProfile() {
+ try {
+  const auto profile=tideRecordingProfile();
+  const auto& size=profile.camera.mode;
+  const auto& rate=profile.caps.hardware_sync_fps;
+  std::cout << "{\"default_mode\":[" << size.width << ',' << size.height
+            << "],\"camera_count\":" << profile.caps.camera_count
+            << ",\"camera_hz\":" << double(rate.num)/rate.den
+            << ",\"imu_hz\":" << profile.imu_hz << ",\"modes\":[";
+  for (unsigned i=0;i<profile.caps.mode_count;++i) {
+   const auto& mode=profile.caps.modes[i];
+   if (i) std::cout << ',';
+   std::cout << '[' << mode.width << ',' << mode.height << ']';
+  }
+  std::cout << "]}\n";
+  return 0;
+ } catch (const std::exception& e) {
+  std::cerr << "Camera profile: " << e.what() << '\n';
+  return 1;
+ }
+}
+
 int main(int argc,char** argv) {
+ if (argc==2 && std::string(argv[1])=="--camera-profile") return cameraProfile();
  if(argc>1 && std::string(argv[1])=="--file-server")return datasetFileServer(argc-1,argv+1);
  if (argc>1 && std::string(argv[1])=="--session") return datasetSession(argc-1,argv+1);
  if (argc>1 && std::string(argv[1])=="--relay") return datasetRelay(argc-1,argv+1);
-#ifdef TIDE_DATASET_NANO
- if (argc==2 && std::string(argv[1])=="--help") {
-  std::cout << "Session: --session --http-token HEX32 [--socket PATH] [--width W] [--height H]\n"
-   "Transfer: --file-server --socket PATH --http-token HEX32; SSH transport: --relay SOCKET\n"
-   "Hardware-synced mono / 208Hz IMU via tide_cam. Camera settings: TIDE_CAM_CONFIG_PATH.\n";
-  return 0;
- }
- std::cerr << "Use --session, --file-server, --relay or --help\n";
- return 1;
-#else
  std::string dir,device="auto",calibration;
- tide_cam_config camera_config; tide_cam_config_init(&camera_config, sizeof(camera_config));
- camera_config.queue=TIDE_CAM_FIFO; camera_config.buffer_count=8;
- uint64_t seconds=0,capacity=64;
  try {
+  const auto profile=tideRecordingProfile();
+  auto camera_config=profile.camera;
+  camera_config.allow_partial=0;
+  uint64_t seconds=0,capacity=profile.writer_capacity;
   for (int i=1;i<argc;++i) {
    std::string option=argv[i];
    if (option=="--help") {
     std::cout << "tidesense_record --output NEW_DIR [--seconds N] [--width W] [--height H]\n"
      "  [--imu auto|/dev/iio:deviceN] [--calibration SCHUR.yaml] [--queue-pairs 1..128]\n"
-     "Hardware-synced stereo / 200Hz IMU via tide_cam. Camera settings: TIDE_CAM_CONFIG_PATH.\n"
+     "Hardware-synchronized camera and IMU via tide_cam. Camera settings: TIDE_CAM_CONFIG_PATH.\n"
      "Session: --session --http-token HEX32 [--socket PATH] [--imu DEVICE] [--width W] [--height H]\n"
      "SSH transport: --relay SOCKET (for Unix socket connections, not capture)\n"
      "Use the same raw recording for datasets, calibration and VIO replay. Ctrl-C stops and flushes.\n"; return 0;
@@ -56,7 +66,7 @@ int main(int argc,char** argv) {
   int64_t offset=0;
   if (!calibration.empty()) {
    auto n=YAML::LoadFile(calibration);
-   if (!n["cameras"] || n["cameras"].size()!=2) throw std::runtime_error("Expected stereo SchurVINS calibration");
+   if (!n["cameras"] || n["cameras"].size()!=profile.caps.camera_count) throw std::runtime_error("Calibration camera count differs from capture");
    for (const auto& c:n["cameras"]) {
     const auto model=c["camera"];
     if (!model || model["image_width"].as<uint32_t>()!=camera_config.mode.width ||
@@ -68,7 +78,9 @@ int main(int argc,char** argv) {
   }
   struct sigaction sa{}; sa.sa_handler=interrupt;
   sigaction(SIGINT,&sa,nullptr); sigaction(SIGTERM,&sa,nullptr);
-  Writer writer(dir,capacity,camera_config);
+  Writer writer(dir,capacity,camera_config,profile.caps.camera_count,
+                double(profile.caps.hardware_sync_fps.num)/profile.caps.hardware_sync_fps.den,
+                profile.imu_hz,profile.camera_gap_limit_ns);
   yaml(dir+"/camera-config.yaml",cameraConfiguration(camera_config));
   if (!calibration.empty()) snapshot(calibration,dir+"/calibration.yaml");
   // As in live VIO: camera startup first, then enable buffered IIO acquisition.
@@ -76,20 +88,23 @@ int main(int argc,char** argv) {
   TideCamera camera(camera_config);
   LivePair pair;
   if (!camera.next(pair,interrupted)) throw std::runtime_error("Interrupted during camera startup");
-  LiveImu imu(device);
+  TideRecordingImu imu(device);
   yaml(dir+"/imu-source.yaml",imu.recordingMetadata());
   const uint64_t ready=now()+100000000ULL;
-  uint64_t first=0,last=0,previous_imu=0,count=0,sequence=0;
-  uint32_t left_ref=0,right_ref=0;
+  uint64_t first=0,last=0,previous_imu=0,count=0;
+  CameraHeader previous{};
   std::string error;
   try {
    while (camera.next(pair,interrupted)) {
     const auto h=pair.header;
     if (h.left_ns<ready) continue;
     if (!(h.flags & CAMERA_FSIN)) throw std::runtime_error("Recording requires hw_sync=1 on both cameras");
-    if (last && (h.sequence!=sequence+1 || h.left_ns-last>75000000 ||
-                 uint32_t(h.left_ref-left_ref)!=1 || uint32_t(h.right_ref-right_ref)!=1))
-     throw std::runtime_error("Camera sequence/reference/time gap: refusing silent frame loss");
+    if (last) {
+     const auto step=sourceFrameStep(previous,h,profile.caps.camera_count);
+     const bool strict=camera_config.queue==TIDE_CAM_FIFO;
+     if ((strict && step!=1) || h.left_ns<=last || h.left_ns-last>profile.camera_gap_limit_ns)
+      throw std::runtime_error("Camera sequence/reference/time gap");
+    }
     // Include coverage for raw stamps AND an optional calibrated camera shift.
     uint64_t edge=h.left_ns+uint64_t(std::max<int64_t>(offset,0));
     auto samples=imu.through(edge,interrupted);
@@ -103,7 +118,7 @@ int main(int argc,char** argv) {
      previous_imu=s.stamp_ns;
     }
     if (!first) first=h.left_ns;
-    last=h.left_ns; sequence=h.sequence; left_ref=h.left_ref; right_ref=h.right_ref;
+    last=h.left_ns; previous=h;
     writer.submit(std::move(pair),std::move(samples)); ++count;
     if (count%100==0) std::cout << "recorded_pairs=" << count << " elapsed_s=" << (last-first)*1e-9 << std::endl;
     if (seconds && last-first >= seconds*1000000000ULL) break;
@@ -115,5 +130,4 @@ int main(int argc,char** argv) {
   writer.finish(error.empty(),error);
   return 0;
  } catch (const std::exception& e) { std::cerr << "Recording error: " << e.what() << '\n'; return 1; }
-#endif
 }

@@ -4,7 +4,6 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 sdk=$(realpath "${1:?Hi3516CV610 SDK directory required}")
 work=$(realpath -m "${2:?Build directory required}")
-jpeg=$(realpath "${3:?CV610 libjpeg-turbo build directory required}")
 deps=${DATASET_NANO_DEPS:-$here/../../install/schurvins-build/deps}
 jobs=${JOBS:-4}
 cross=${CV610_CROSS:-arm-v01c02-linux-musleabi-}
@@ -26,9 +25,7 @@ cmake -S "$deps/opencv-3.4.20" -B "$work/opencv" "${common[@]}" \
     -DWITH_FFMPEG=OFF -DWITH_GSTREAMER=OFF
 cmake --build "$work/opencv" -j"$jobs"
 cmake --install "$work/opencv"
-cmake --install "$jpeg" --prefix "$work/stage"
 
 cmake -S "$here" -B "$work/recorder" "${common[@]}" -DDATASET_CV610_SDK="$sdk" \
-    -DOpenCV_DIR="$work/stage/share/OpenCV" -Dyaml-cpp_DIR="$work/stage/lib/cmake/yaml-cpp" \
-    -DJPEG_LIBRARY="$jpeg/libjpeg.a" -DJPEG_INCLUDE_DIR="$work/stage/include"
+    -DOpenCV_DIR="$work/stage/share/OpenCV" -Dyaml-cpp_DIR="$work/stage/lib/cmake/yaml-cpp"
 cmake --build "$work/recorder" -j"$jobs"

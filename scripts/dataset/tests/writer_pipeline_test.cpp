@@ -76,7 +76,7 @@ int main(int argc,char** argv) {
   std::string path=base+"/capture",test=argv[1];
   tide_cam_config config{};config.mode={640,400,TIDE_CAM_MONO8};
   if(test=="blocked") {
-   Writer writer(path,32,config);FaultRelease release{mode};mode(1);submit(writer,1);wait([&]{return blocked();});
+   Writer writer(path,32,config,2,20,200,75000000);FaultRelease release{mode};mode(1);submit(writer,1);wait([&]{return blocked();});
    for(unsigned n=2;n<=20;++n) submit(writer,n);
    // All remaining frames must compress even while the file write is held.
    wait([&]{return writer.statistics().encoded==19;});
@@ -90,7 +90,7 @@ int main(int argc,char** argv) {
    require(YAML::LoadFile(path+"/metadata.yaml")["pairs"].as<unsigned>()==20,"Frame order/count lost during drain");
    verify(path,20);
   } else if(test=="overflow") {
-   Writer writer(path,4,config);FaultRelease release{mode};mode(1);submit(writer,1);wait([&]{return blocked();});
+   Writer writer(path,4,config,2,20,200,75000000);FaultRelease release{mode};mode(1);submit(writer,1);wait([&]{return blocked();});
    for(unsigned n=2;n<=4;++n) submit(writer,n);
    wait([&]{return writer.statistics().encoded==3;});
    std::string error;
@@ -102,7 +102,7 @@ int main(int argc,char** argv) {
    require(YAML::LoadFile(path+"/metadata.yaml")["pairs"].as<unsigned>()==4,"Accepted prefix was not drained");
    verify(path,4);
   } else if(test=="error") {
-   Writer writer(path,8,config);FaultRelease release{mode};mode(2);submit(writer,1);
+   Writer writer(path,8,config,2,20,200,75000000);FaultRelease release{mode};mode(2);submit(writer,1);
    bool failed=false;
    try {writer.finish(true,"");} catch(const std::exception&) {failed=true;}
    mode(0);
@@ -111,7 +111,7 @@ int main(int argc,char** argv) {
    require(access((path+"/COMPLETE").c_str(),F_OK)!=0,"Disk error was presented as complete");
    require(!YAML::LoadFile(path+"/metadata.yaml")["writer_error"].as<std::string>().empty(),"Final metadata lost disk failure");
   } else if(test=="blocked_sync") {
-   Writer writer(path,8,config);FaultRelease release{mode};mode(4);submit(writer,1);
+   Writer writer(path,8,config,2,20,200,75000000);FaultRelease release{mode};mode(4);submit(writer,1);
    auto finish=std::async(std::launch::async,[&]{writer.finish(true,"");});
    wait([&]{return blocked();});
    bool waiting=finish.wait_for(std::chrono::milliseconds(50))==std::future_status::timeout;
@@ -122,14 +122,14 @@ int main(int argc,char** argv) {
    require(meta["complete"].as<bool>() && meta["encoding_verified"].as<bool>() && !meta["archive_verified"].as<bool>(),"Durability and archive validation were conflated");
    verify(path,1);
   } else if(test=="stored_corruption") {
-   Writer writer(path,8,config);FaultRelease release{mode};mode(3);submit(writer,1);
+   Writer writer(path,8,config,2,20,200,75000000);FaultRelease release{mode};mode(3);submit(writer,1);
    bool failed=false;
    try{writer.finish(true,"");}catch(const std::exception& e){failed=std::string(e.what()).find("Written frame")!=std::string::npos;}
    mode(0);
    require(failed,"Successful write with corrupt file bytes escaped immediate readback");
    require(access((path+"/COMPLETE").c_str(),F_OK)!=0,"Corrupt written bytes published COMPLETE");
   } else if(test=="codec_corruption" || test=="sync_error") {
-   Writer writer(path,8,config);FaultRelease release{mode};
+   Writer writer(path,8,config,2,20,200,75000000);FaultRelease release{mode};
    mode(test=="sync_error"?5:0);damage_encoder=test=="codec_corruption";
    submit(writer,1);
    bool failed=false;

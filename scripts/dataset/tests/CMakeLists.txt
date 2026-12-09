@@ -15,6 +15,7 @@ add_executable(writer_pipeline_test writer_pipeline_test.cpp)
 target_include_directories(writer_pipeline_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../../schurvins"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../../tide_cam/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../../tide_cam/recording/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../../install/dataset-deps/zstd-1.5.7/lib"
   ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(writer_pipeline_test PRIVATE ${OpenCV_LIBS} yaml-cpp libzstd_static pthread dl)
@@ -32,6 +33,7 @@ add_executable(preview_http_test preview_http_test.cpp preview_encoder_mock.cpp 
 target_include_directories(preview_http_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../../schurvins"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../../tide_cam/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../../tide_cam/recording/include"
   ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(preview_http_test PRIVATE ${OpenCV_LIBS} yaml-cpp pthread)
 target_compile_options(preview_http_test PRIVATE -Wall -Wextra -Werror)

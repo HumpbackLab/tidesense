@@ -1,20 +1,14 @@
 #include "writer.hpp"
 #include "session.hpp"
 #include "preview.hpp"
-#include "tide_cam_internal.h"
+#include "tide_cam_recording.hpp"
 #include <future>
 #include <sstream>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/prctl.h>
-
-#ifdef TIDE_DATASET_NANO
-#include "nano_imu.hpp"
-using SessionImu = NanoDatasetImu;
-#else
-using SessionImu = LiveImu;
-#endif
 
 namespace {
 // SDK diagnostics at console level 15 can serialize ISP warnings through the
@@ -197,18 +191,10 @@ int datasetRelay(int argc,char** argv) {
 int datasetSession(int argc,char** argv) {
  try {
   std::string socketPath="/run/tidesense-record.sock",device="auto",httpToken;
-  tide_cam_caps caps{};
-  tide_cam_config config;
-  if (tide_cam_query_caps(&caps) || tide_cam_config_init(&config,sizeof(config)))
-   throw std::runtime_error("Cannot initialize camera settings");
-  const bool mono=caps.camera_count==1;
-  config.queue=mono?TIDE_CAM_FIFO_DROP_OLDEST:TIDE_CAM_FIFO; config.buffer_count=8;
-  config.allow_partial=!mono;
-  if (mono) {
-   config.mode={640,400,TIDE_CAM_MONO8};
-   config.sync=TIDE_CAM_SYNC_HARDWARE;
-   config.fps={0,0};
-  }
+  const auto profile=tideRecordingProfile();
+  auto config=profile.camera;
+  const auto& caps=profile.caps;
+  const double camera_hz=double(caps.hardware_sync_fps.num)/caps.hardware_sync_fps.den;
   loadCameraSettings(config);
   for (int i=1;i<argc;i+=2) {
    if (i+1>=argc) throw std::runtime_error("Missing session option value");
@@ -231,11 +217,11 @@ int datasetSession(int argc,char** argv) {
   shared.camera_count=caps.camera_count;
   shared.exposure_max_us=config.exposure_max_us;
   // Keep VPSS/VENC resources valid until PreviewServer has been destroyed.
-  TideCamera camera(config, tide_cam_open_retaining_media); LivePair pair;
+  TideCamera camera(config, tideCamOpenForPreview); LivePair pair;
   if (!camera.next(pair,interrupted)) return 1;
   PreviewServer preview(config,httpToken,caps.camera_count);shared.preview=&preview;
   Control control(shared,socketPath);
-  SessionImu imu(device);
+  TideRecordingImu imu(device);
   std::unique_ptr<Writer> writer;
   std::future<std::string> finishing;
   uint64_t first=0,last=0,previousImu=0,startBoundary=0;
@@ -268,8 +254,8 @@ int datasetSession(int argc,char** argv) {
      std::lock_guard<std::mutex> lock(shared.mutex); shared.state="preview"; shared.complete=error.empty(); shared.error=error;
     }
     if (exit) break;
-    if (pair.left.empty() || (!mono && pair.right.empty())) {
-     const std::string reason=mono?"Recording requires camera frames":"Recording requires frames from both cameras";
+    if (pair.left.empty() || (caps.camera_count==2 && pair.right.empty())) {
+     const std::string reason=caps.camera_count==1?"Recording requires camera frames":"Recording requires frames from both cameras";
      if (!pending.empty()) {
       std::lock_guard<std::mutex> lock(shared.mutex);shared.state="preview";shared.error=reason;
      }
@@ -278,12 +264,13 @@ int datasetSession(int argc,char** argv) {
     }
     if (!pending.empty()) {
      try {
-      writer.reset(new Writer(pending,mono?16:64,config,caps.camera_count));
+      writer.reset(new Writer(pending,profile.writer_capacity,config,caps.camera_count,camera_hz,
+                              profile.imu_hz,profile.camera_gap_limit_ns));
       auto captureConfig=cameraConfiguration(config);
       { std::lock_guard<std::mutex> lock(shared.mutex); captureConfig["recording_id"]=shared.id; }
       yaml(pending+"/camera-config.yaml",captureConfig); yaml(pending+"/imu-source.yaml",imu.recordingMetadata());
       const char* settings=std::getenv("TIDE_CAM_CONFIG_PATH");
-      if (mono && settings && access(settings,R_OK)==0) snapshot(settings,pending+"/camera.conf");
+      if (settings && access(settings,R_OK)==0) snapshot(settings,pending+"/camera.conf");
       startBoundary=now(); first=last=previousImu=0;
       std::lock_guard<std::mutex> lock(shared.mutex); shared.path=pending; shared.pairs=shared.first=shared.last=0;
      } catch (const std::exception& e) {
@@ -296,7 +283,7 @@ int datasetSession(int argc,char** argv) {
     if (last) {
      const auto step=sourceFrameStep(previous,h,caps.camera_count);
      const bool strict=config.queue==TIDE_CAM_FIFO;
-     if ((strict && step!=1) || h.left_ns<=last || h.left_ns-last>(strict?75000000u:250000000u))
+     if ((strict && step!=1) || h.left_ns<=last || h.left_ns-last>profile.camera_gap_limit_ns)
       throw std::runtime_error("Recording camera discontinuity");
     }
     if (!first) {

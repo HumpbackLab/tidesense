@@ -1,15 +1,21 @@
 #pragma once
 // Standalone sensor recorder. Lossless residual+zstd, no estimator or ROS.
 #include "tide_camera.hpp"
-#include "live_imu.hpp"
+#include "tide_imu_sample.hpp"
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+#include <yaml-cpp/yaml.h>
 #define ZSTD_STATIC_LINKING_ONLY
 #include <zstd.h>
 #define XXH_NAMESPACE ZSTD_
@@ -75,6 +81,9 @@ class Writer {
  uint64_t finalize_drain_ns_=0, data_sync_ns_=0;
  tide_cam_config camera_config_;
  unsigned camera_count_;
+ double camera_hz_;
+ unsigned imu_hz_;
+ unsigned camera_gap_limit_ns_;
  void space() {
   struct statvfs fs{};
   if (statvfs(dir_.c_str(),&fs)) throw std::runtime_error("Cannot query free space");
@@ -249,12 +258,12 @@ class Writer {
   n["dropped_capture_frames"]=dropped_capture_frames_;
   n["dropped_queue_frames"]=dropped_queue_frames_;
   n["dropped_frames"]=dropped_capture_frames_+dropped_queue_frames_;
-  n["camera_gap_limit_ns"]=camera_config_.queue==TIDE_CAM_FIFO?75000000u:250000000u;
+  n["camera_gap_limit_ns"]=camera_gap_limit_ns_;
   if (camera_count_==2) n["stereo"]="FSIN paired, original sensor orientation, mono8";
   n["width"]=camera_config_.mode.width; n["height"]=camera_config_.mode.height;
   n["camera_source"]="tide_cam";
   n["scope"]="contiguous pairs after camera/IMU warmup; IMU starts before first pair and ends after last pair";
-  n["camera_hz_nominal"]=camera_count_==1?20.8:20; n["imu_hz_nominal"]=camera_count_==1?208:200;
+  n["camera_hz_nominal"]=camera_hz_; n["imu_hz_nominal"]=imu_hz_;
   n["pairs"]=pairs_; n["imu_samples"]=samples_;
   n["first_camera_ns"]=first_; n["last_camera_ns"]=last_;
   n["first_imu_ns"]=imu_first_; n["last_imu_ns"]=imu_last_;
@@ -289,8 +298,10 @@ class Writer {
   std::lock_guard<std::mutex> lock(mutex_);
   return {pending_,queue_.size(),encoded_.size()};
  }
- Writer(const std::string& dir, size_t capacity,const tide_cam_config& config,unsigned camera_count=2)
-  :dir_(dir),capacity_(capacity),camera_config_(config),camera_count_(camera_count) {
+ Writer(const std::string& dir, size_t capacity,const tide_cam_config& config,
+        unsigned camera_count,double camera_hz,unsigned imu_hz,unsigned camera_gap_limit_ns)
+  :dir_(dir),capacity_(capacity),camera_config_(config),camera_count_(camera_count),
+   camera_hz_(camera_hz),imu_hz_(imu_hz),camera_gap_limit_ns_(camera_gap_limit_ns) {
   if(!expected_hash_)throw std::runtime_error("Cannot allocate recording digest");
   XXH64_reset(expected_hash_.get(),0);
   if (mkdir(dir.c_str(),0755)) throw std::runtime_error("Output must be a NEW directory: "+dir+": "+strerror(errno));

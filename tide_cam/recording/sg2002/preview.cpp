@@ -1,4 +1,4 @@
-#include "preview_encoder.hpp"
+#include "tide_cam_recording.hpp"
 #include <cvi_sys.h>
 #include <cvi_vb.h>
 #include <cvi_vpss.h>
@@ -16,7 +16,7 @@ void check(int result,const char* call) {
  throw std::runtime_error(out.str());
 }
 }
-struct PreviewEncoder::Impl {
+struct TidePreviewEncoder::Impl {
  unsigned outWidth,outHeight;
  VB_POOL inputPool=VB_INVALID_POOLID,outputPool=VB_INVALID_POOLID;
  VB_BLK block=VB_INVALID_HANDLE;
@@ -94,23 +94,21 @@ struct PreviewEncoder::Impl {
   if(inputPool!=VB_INVALID_POOLID) CVI_VB_DestroyPool(inputPool);
  }
  ~Impl(){cleanup();}
- std::vector<uint8_t> encode(const LivePair& pair) {
+ std::vector<uint8_t> encode(const TidePreviewFrame& frame) {
   auto& f=input.stVFrame;
-  if(pair.header.width*2!=f.u32Width || pair.header.height!=f.u32Height ||
-     (pair.left.empty() && pair.right.empty()))
+  if(frame.width*2!=f.u32Width || frame.height!=f.u32Height ||
+     (!frame.planes[0].data && !frame.planes[1].data))
    throw std::runtime_error("Preview capture size changed");
-  const cv::Mat* images[]={&pair.left,&pair.right};
   for(unsigned p=0;p<2;++p) {
-   const auto& image=*images[p];
-   if(!image.empty() && (image.cols!=int(pair.header.width) || image.rows!=int(pair.header.height) || image.type()!=CV_8UC1))
-    throw std::runtime_error("Preview capture size/type changed");
-   for(unsigned y=0;y<pair.header.height;++y) {
-    uint8_t* row=mapped+y*f.u32Stride[0]+p*pair.header.width;
-    if(image.empty())std::memset(row,0,pair.header.width);
-    else std::memcpy(row,image.ptr(y),pair.header.width);
+   const auto& plane=frame.planes[p];
+   if(plane.data && plane.stride<frame.width) throw std::runtime_error("Invalid preview stride");
+   for(unsigned y=0;y<frame.height;++y) {
+    uint8_t* row=mapped+y*f.u32Stride[0]+p*frame.width;
+    if(plane.data) std::memcpy(row,plane.data+y*plane.stride,frame.width);
+    else std::memset(row,0,frame.width);
    }
   }
-  f.u64PTS=(pair.header.left_ns?pair.header.left_ns:pair.header.right_ns)/1000;f.u32TimeRef=uint32_t(pair.header.sequence);
+  f.u64PTS=frame.timestamp_ns/1000; f.u32TimeRef=uint32_t(frame.sequence);
   check(CVI_SYS_IonFlushCache(f.u64PhyAddr[0],mapped,layout.u32VBSize),"CVI_SYS_IonFlushCache");
   VIDEO_FRAME_INFO_S scaled{};
   check(CVI_VPSS_SendFrame(group,&input,200),"CVI_VPSS_SendFrame");
@@ -141,8 +139,6 @@ struct PreviewEncoder::Impl {
   }
  }
 };
-PreviewEncoder::PreviewEncoder(unsigned w,unsigned h):impl_(new Impl(w,h)){}
-PreviewEncoder::~PreviewEncoder()=default;
-unsigned PreviewEncoder::width()const{return impl_->outWidth;}
-unsigned PreviewEncoder::height()const{return impl_->outHeight;}
-std::vector<uint8_t> PreviewEncoder::encode(const LivePair& p){return impl_->encode(p);}
+TidePreviewEncoder::TidePreviewEncoder(unsigned w,unsigned h):impl_(new Impl(w,h)){}
+TidePreviewEncoder::~TidePreviewEncoder()=default;
+std::vector<uint8_t> TidePreviewEncoder::encode(const TidePreviewFrame& frame){return impl_->encode(frame);}
