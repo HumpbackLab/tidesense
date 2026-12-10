@@ -39,12 +39,18 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--help")) {
             puts("tide_cam_capture [--frames N] [--width W] [--height H] [--fifo] [--buffers N]\n"
                  "                 [--free-run | --sensor-master left|right] [--fps N[/D]]\n"
-                 "Hardware sync (default): frame rate is determined by the trigger.\n"
+                 "Hardware sync: frame rate is determined by the trigger.\n"
                  "--fps is required with --sensor-master, optional with --free-run.\n"
                  "N=0: continuous. No INI, helper process, ROS or VIO required.");
+            printf("Default: %ux%u, %s",
+                   config.mode.width, config.mode.height,
+                   config.sync == TIDE_CAM_SYNC_HARDWARE ? "hardware sync" : "free run");
+            if (config.sync == TIDE_CAM_SYNC_NONE)
+                printf(" %u/%u fps", config.fps.num, config.fps.den);
+            putchar('\n');
             return 0;
         } else if (!strcmp(argv[i], "--fifo")) config.queue = TIDE_CAM_FIFO;
-        else if (!strcmp(argv[i], "--free-run") && config.sync == TIDE_CAM_SYNC_HARDWARE)
+        else if (!strcmp(argv[i], "--free-run") && config.sync != TIDE_CAM_SYNC_SENSOR_MASTER)
             config.sync = TIDE_CAM_SYNC_NONE;
         else if (!strcmp(argv[i], "--sensor-master") && i + 1 < argc &&
                  config.sync == TIDE_CAM_SYNC_HARDWARE) {
@@ -107,7 +113,7 @@ int main(int argc, char **argv)
         if (status) break;
         last = frames->fsin_timestamp_ns ? frames->fsin_timestamp_ns : frames->timestamp_ns;
         if (!count) first = last;
-        /* Touch every pixel to exercise both image buffers in the example. */
+        /* Touch every pixel to exercise the delivered image buffers. */
         for (uint32_t p = 0; p < frames->camera_count; ++p)
             for (uint64_t i = 0; i < frames->frames[p].data_size; ++i)
                 checksum += frames->frames[p].data[i];

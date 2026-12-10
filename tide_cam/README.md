@@ -1,8 +1,62 @@
 # tide_cam
 
 面向 TideSense 的进程内相机采集公共库。
+
+## 构建 CV610
+
+CV610 后端用于 TideSense Nano 的单颗 OV9281，默认 **1280×800 mono8、60 fps 自由运行**。
+也可选择原生 640×400 全视场采样模式。
+内核提供 LSM6DSO `fsin_enable` 时，可显式选择 `TIDE_CAM_SYNC_HARDWARE` 和
+`fps={0,0}`。使用 208 Hz 陀螺仪配置，中断十次分频得到约 20 Hz 的 FSIN。
+`tide_cam` 在退出时关闭 FSIN。
+`tide_cam_query_caps()` 返回 1 颗相机和这两种模式。`tide_cam_acquire()` 交付一帧，
+`camera_count == 1`，`frames[0].camera_id == 0`，行步长等于图像宽度。
+CV610 ISP 处理 OV9281 RAW10，并输出 YUV。库把 Y 平面交付为 mono8。VI 帧号保存在
+`sensor_sequence`，以每个源帧加一的方式计数。VI PTS 映射到 `CLOCK_MONOTONIC` 纳秒。
+
+CV610 支持 `exposure_max_us` 和 `left_inverted`。曝光上限默认 500 µs，按传感器整行周期向下取整，
+最低接受 10 µs。ISP 执行自动曝光、数字增益、随模拟增益更新的黑电平校正、sRGB 和空域亮度降噪。
+图像旋转在复制 Y 平面时处理。
+其他尺寸和帧率、双目 JPEG 与右目配置会返回 `TIDE_CAM_UNSUPPORTED`。
+采集需要在 Nano 上使用 root 运行。它和单目预览共用相机锁，并通过 SDK 的同一套
+MPP 组件、OV9281 寄存器表和驱动交接流程访问相机。
+
+在 TideSense 工作区加载 CV610 工具链。构建引用 Hi3516CV610 SDK 中的板级驱动和匹配设备内核的 MPP 模块。
+
+```sh
+source ../cv610/cv610-env.sh
+cv610_build --board tidesense_nano ko
+TIDE_CAM_BACKEND=CV610 bash tide_cam/build.sh
+```
+
+构建将库、头文件、CMake 包、示例和 MPP 运行文件放在
+`Hi3516CV610/output/tidesense_nano/tide_cam/usr/`。将所需内容部署到 Nano 的
+`/usr/` 后，用已有的 `tide_cam_capture` 入口运行。
+
+```sh
+tide_cam_capture --free-run --frames 100
+```
+
+CMake 子项目可设置 `TIDE_CAM_BACKEND=CV610` 和指向 Hi3516CV610 的
+`TIDE_CAM_SDK_ROOT`，使用 `cmake/cv610-musl.cmake` 工具链，
+再链接 `tide_cam::tide_cam`。从安装目录调用 `find_package(tide_cam CONFIG REQUIRED)`
+时，交叉链接主机需要能访问构建时的 SDK 库路径。
+如果应用自行设置运行环境，可用 `LD_LIBRARY_PATH=/usr/lib/tidesense-nano` 提供 MPP 动态库路径。
+
+主机合同测试通过模拟采集验证能力查询、帧元数据、相机互斥和 FIFO 丢帧报告。
+
+```sh
+cmake -S tide_cam -B /tmp/tide-cam-host \
+  -DTIDE_CAM_BACKEND=TEST -DTIDE_CAM_BUILD_TESTS=ON \
+  -DTIDE_CAM_CV610_TEST_SDK_ROOT="$CV610_SDK_DIR"
+cmake --build /tmp/tide-cam-host
+ctest --test-dir /tmp/tide-cam-host --output-on-failure
+```
+
+## SG2002
+
 当前 SG2002 后端支持双 OV9281，camera 0 为左相机，camera 1 为右相机；
-右相机保持原始安装方向。以下尺寸均输出 mono8，支持硬件同步和自由运行：
+图像默认保持原始安装方向。以下尺寸均输出 mono8，支持硬件同步和自由运行：
 
 | 尺寸 | 传感器取景方式 |
 | --- | --- |
@@ -28,7 +82,7 @@
   `tidesense_fe_only=1`。功能由 SDK 的 `osdrv/interdrv/vi/chip/cv181x` 提供。
   普通速率使用模块的默认 ISP 后端模式。
 
-## 采集与时间戳
+### 采集与时间戳
 
 默认要求完整双目。诊断预览可设置 `config.allow_partial=1`，此时每组只包含本次收到的图像，
 通过 `camera_count` 和每帧的 `camera_id` 判断左右相机；缺失相机不会阻塞另一侧。
@@ -78,7 +132,7 @@ if (status == TIDE_CAM_OK) {
 tide_cam_close(camera);
 ```
 
-## 可选的双目硬件 JPEG
+### 可选的双目硬件 JPEG
 
 `config.jpeg_quality` 默认 `0`（关闭）；设置为 `1..99` 启用左右独立、原尺寸的 JPEG 编码。
 采集帧率仍由原来的硬件触发或自由运行配置决定，没有 JPEG 限速器。
@@ -127,7 +181,7 @@ config.fps = (tide_cam_rate){30, 1};
 /* 后续 open/acquire/release/close 与同步模式一致。 */
 ```
 
-## 构建 SG2002
+### 构建 SG2002
 
 在工程根目录执行：
 
@@ -165,7 +219,7 @@ target_link_libraries(my_app PRIVATE tide_cam::tide_cam)
 `TIDE_CAM_BUILD_DIR`、`TIDE_CAM_INSTALL_DIR`、`TIDE_CAM_TOOLCHAIN`
 可调整 build.sh 的构建目录、安装目录和工具链。
 
-## 设备运行
+### SG2002 设备运行
 将 `tide_cam_capture` 复制到板端，例如：
 
 ```sh
@@ -195,6 +249,10 @@ int status = tide_cam_open(&config, &camera, error, sizeof(error));
 `tide_cam_config_init()` 记录调用方的配置结构体大小。后续字段追加在尾部，
 新库读取已发布的结构体版本并为缺少的字段使用默认值。
 旧库收到无法识别的较大结构体时返回 `TIDE_CAM_UNSUPPORTED`。
+
+应用可在采集前调用 `tide_cam_config_load_file()`，读取 `exposure_max_us`、
+`left_inverted` 和 `right_inverted`。两目倒置默认关闭。设为 `1` 时，
+`tide_cam_open()` 会配置对应 OV9281 同时镜像和翻转，输出旋转 180° 的图像。
 
 传感器主同步的 `tide_cam_stop()` 停止采集，SDK 系统资源保留到
 `tide_cam_close()`。如果调用方使用 SDK 编码器，先释放自己的编码器和缓冲。

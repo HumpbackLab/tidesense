@@ -3,6 +3,7 @@
 #include "sample_comm.h"
 #include "ov9281_cmos_ex.h"
 #include "ov9281_isp.h"
+#include "ov9281_orientation.h"
 #include "jpeg.h"
 #include "raw.h"
 #include <errno.h>
@@ -250,6 +251,14 @@ static int front_end_only(void)
     return enabled;
 }
 
+static uint32_t raw8_exposure_lines(const OV9281_MODE_S *mode, uint32_t exposure_us, uint64_t period_ns)
+{
+    if (exposure_us > period_ns / 1000) exposure_us = period_ns / 1000;
+    uint32_t lines = (uint64_t)exposure_us * 80 / mode->u32HtsDef;
+    uint32_t max_lines = mode->u32VtsDef - 25;
+    return lines < max_lines ? lines : max_lines;
+}
+
 static int release_native(tide_cam_backend *b, int pipe, char *error)
 {
     int ret = b->raw ? tide_raw_release(pipe, &b->frames[pipe]) :
@@ -337,7 +346,7 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
         return TIDE_CAM_UNSUPPORTED;
     }
     uint64_t period_ns = 1000000000ULL * rate.den / rate.num;
-    if (config->exposure_max_us > period_ns / 1000) {
+    if (!raw8 && config->exposure_max_us > period_ns / 1000) {
         snprintf(error, TIDE_CAM_ERROR_SIZE, "Exposure cap exceeds the nominal frame period (%llu us)",
                  (unsigned long long)(period_ns / 1000));
         return TIDE_CAM_UNSUPPORTED;
@@ -399,6 +408,8 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
                 OV9281_SYNC_MASTER : OV9281_SYNC_SLAVE;
         memcpy(ini.as16LaneId[p], lanes[p], sizeof(lanes[p]));
     }
+    /* Two-lane RAW8 produces corrupt left-eye pixels. Use its CLK and D0. */
+    if (raw8) ini.as16LaneId[0][2] = -1;
 #define TRY(call) do { int ret_ = (call); if (ret_) { status = sdk_error(error, #call, ret_); goto fail; } } while (0)
     TRY(CVI_VI_SetDevNum(2));
     TRY(SAMPLE_COMM_VI_IniToViCfg(&ini, &b->vi));
@@ -418,6 +429,9 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
      * Unlike SAMPLE_PLAT_SYS_INIT, these calls do not install signal handlers. */
     TRY(SAMPLE_PLAT_VI_INIT(&b->vi));
     b->vi_ready = 1;
+    /* Pipe IDs follow board order even when the right camera is the sync master. */
+    if (config->left_inverted) TRY(ov9281_invert(0));
+    if (config->right_inverted) TRY(ov9281_invert(1));
     for (int p = 0; p < 2 && !raw8; ++p) {
         /* The SDK names the 480/800 modes after their 60 fps maximum. Set
          * the requested sensor/AE cadence before arming FSIN or publishing
@@ -444,8 +458,8 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
         ov9281_standby(master);
         ov9281_standby(slave);
         const OV9281_MODE_S *mode = ov9281_get_mode(master);
-        uint32_t lines = (uint64_t)config->exposure_max_us * 80 / mode->u32HtsDef;
-        if (!lines || lines > mode->u32VtsDef - 25) {
+        uint32_t lines = raw8_exposure_lines(mode, config->exposure_max_us, period_ns);
+        if (!lines) {
             status = TIDE_CAM_UNSUPPORTED;
             snprintf(error, TIDE_CAM_ERROR_SIZE, "Exposure is outside the RAW8 sensor range");
             goto fail;

@@ -1,0 +1,17 @@
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR arm)
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES TIDE_CAM_SDK_ROOT TIDE_CAM_CV610_CC)
+if(NOT TIDE_CAM_SDK_ROOT)
+    if(DEFINED ENV{CV610_SDK_DIR})
+        set(TIDE_CAM_SDK_ROOT "$ENV{CV610_SDK_DIR}")
+    else()
+        get_filename_component(TIDE_CAM_SDK_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+    endif()
+endif()
+
+find_program(TIDE_CAM_CV610_CC NAMES arm-v01c02-linux-musleabi-gcc
+    HINTS "${TIDE_CAM_SDK_ROOT}/prebuilts/gcc-10.3-arm-musl-x86-linux-26.06.1/arm-v01c02-linux-musleabi-gcc/bin")
+if(NOT TIDE_CAM_CV610_CC)
+    message(FATAL_ERROR "CV610 musl toolchain missing; source cv610-env.sh or set TIDE_CAM_CV610_CC")
+endif()
+set(CMAKE_C_COMPILER "${TIDE_CAM_CV610_CC}")
