@@ -3,6 +3,9 @@
 set -eo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 sdk=$(cd -- "$here/../../.." && pwd)
+if [[ ${1:-} == --prepare-only ]]; then
+  sdk=${TIDESENSE_SDK:-$sdk}
+fi
 work="$sdk/install/native-dds"
 source "$sdk/scripts/ros2-setup.sh"
 tidesense_source_ros2
@@ -36,10 +39,11 @@ for name,spec in yaml.safe_load((here/'sources.repos').read_text())['repositorie
   if not (src/'.git').is_dir():
    subprocess.run(['git','init',str(src)],check=True)
    subprocess.run(['git','-C',str(src),'remote','add','origin',spec['url']],check=True)
-  for attempt in range(3):
-   fetched=subprocess.run(['git','-C',str(src),'fetch','--depth','1','origin',rev])
-   if fetched.returncode==0:break
-  fetched.check_returncode()
+  if subprocess.run(['git','-C',str(src),'cat-file','-e',rev+'^{commit}'],stderr=subprocess.DEVNULL).returncode:
+   for attempt in range(3):
+    fetched=subprocess.run(['git','-C',str(src),'fetch','--depth','1','origin',rev])
+    if fetched.returncode==0:break
+   fetched.check_returncode()
   subprocess.run(['git','-C',str(src),'checkout','--detach',rev],check=True)
  data=subprocess.check_output(['git','-C',str(src),'archive',rev])
  dest.mkdir();tarfile.open(fileobj=io.BytesIO(data)).extractall(dest)
@@ -47,6 +51,9 @@ for name,spec in yaml.safe_load((here/'sources.repos').read_text())['repositorie
 for name in ['ros2_rcl_logging/rcl_logging_spdlog','uros_rclc/rclc_examples']:(root/name/'COLCON_IGNORE').touch()
 (sdk/'install/native-dds/sources.json').write_text(json.dumps(manifest,indent=2))
 PY
+if [[ ${1:-} == --prepare-only ]]; then
+  exit 0
+fi
 export CMAKE_BUILD_PARALLEL_LEVEL=${JOBS:-6}
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 cd "$work/ws"
