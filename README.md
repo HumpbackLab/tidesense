@@ -32,6 +32,7 @@ https://oshwhub.com/brics-hospital-drone-team/project_hpetjiuj
 | 独立双目/IMU 录制、导出 EuRoC / ROS bag | [数据集](scripts/dataset/README.md) |
 | 双目与相机–IMU 标定 | [标定](scripts/calibration/README.md) |
 | USB 双目 MJPEG + IMU | [UVC](scripts/uvc/README.md) |
+| 双目模拟事件预览，50 fps，自动曝光与灯光锁相 | [事件相机档](scripts/uvc/README.md#双目模拟事件预览) |
 | 毫米深度与 CameraInfo | [深度](scripts/depth/README.md) |
 | 共享帧 VIO 与 TPU 深度 | [联合模式](scripts/vio-depth/README.md) |
 | 网页预览与设置 | [TideConfigurator](tide_configurator/README.md) |

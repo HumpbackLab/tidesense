@@ -32,6 +32,7 @@ https://oshwhub.com/brics-hospital-drone-team/project_hpetjiuj
 | Standalone stereo/IMU recording, EuRoC / ROS bag export | [Datasets](scripts/dataset/README.md) |
 | Stereo and camera–IMU calibration | [Calibration](scripts/calibration/README.md) |
 | USB stereo MJPEG + IMU | [UVC](scripts/uvc/README.md) |
+| Simulated stereo event preview at 50 fps with auto exposure and light phase locking | [events50](scripts/uvc/README.md#双目模拟事件预览) |
 | Depth in millimeters and CameraInfo | [Depth](scripts/depth/README.md) |
 | VIO and TPU depth from shared frames | [Combined mode](scripts/vio-depth/README.md) |
 | Browser preview and settings | [TideConfigurator](tide_configurator/README.en.md) |
