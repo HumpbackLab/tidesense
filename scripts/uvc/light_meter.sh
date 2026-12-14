@@ -43,10 +43,11 @@ lm_restore() {
      "$base/run.sh" _profile-start "$lm_previous" 1 "$lm_work/plan"; then
    set_phase_result locked
    lm_restored_profile=$lm_previous-lock
+   [ "$lm_previous" != events50 ] || lm_restored_profile=events50
   else
    # If the light changed, keep USB video available and report the fallback.
    lm_fallback=400p40
-   [ "$lm_previous" != 400p50-ae ] || lm_fallback=400p50-ae
+   case "$lm_previous" in 400p50-ae|events50) lm_fallback=$lm_previous ;; esac
    start_phase_fallback "$lm_fallback" 1 "$lm_previous" || return 1
    lm_restored_profile=$lm_fallback
   fi
@@ -75,7 +76,7 @@ lm_run() {
   if read_pid; then [ -f "$state/ready" ] || fail 'Wait for UVC startup to finish'; fi
   lm_previous=$(cat "$state/mode")
   lm_sync=$(cat "$state/sensor_sync")
-  if [ -f "$state/phase_lock" ] ||
+  if [ "$lm_previous" = events50 ] || [ -f "$state/phase_lock" ] ||
      { [ "$lm_previous" = 400p50-ae ] && [ -f "$state/phase-requested" ]; }; then
    lm_wants_lock=1
   fi

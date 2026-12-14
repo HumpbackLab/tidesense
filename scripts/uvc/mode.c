@@ -11,6 +11,7 @@ static const struct ts_mode modes[] = {
 };
 
 const struct ts_mode *ts_mode_find(const char *name) {
+ if (!strcmp(name, "events50")) name = "400p50-ae";
  for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i)
   if (!strcmp(name, modes[i].name)) return &modes[i];
  return NULL;

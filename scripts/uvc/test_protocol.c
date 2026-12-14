@@ -32,7 +32,9 @@ int main(int argc, char **argv) {
    samples[i].axis[2] = (int16_t)0xd9ff; /* FF D9 embedded in APP payload. */
    samples[i].axis[3] = -1234; samples[i].axis[4] = 42; samples[i].axis[5] = 0;
   }
-  size_t n = ts_metadata(meta, f, imu, samples, 10, 0, 0, frame == 1 ? TS_FLAG_DISCONTINUITY : 0);
+  unsigned flags = frame == 1 ? TS_FLAG_DISCONTINUITY : 0;
+  if (argc > 3 && !strcmp(argv[3], "events50")) flags |= TS_FLAG_EVENT_IMAGE;
+  size_t n = ts_metadata(meta, f, imu, samples, 10, 0, 0, flags);
   assert(n == (sensor_sync ? TS_SYNC_META_HEADER : TS_META_HEADER) + 10 * TS_SAMPLE_SIZE);
   assert(!ts_metadata(meta, f, imu, samples, TS_BATCH_MAX + 1, 0, 0, 0));
   assert(!ts_jpeg_with_metadata(jpeg, n + 7, f, meta, n));

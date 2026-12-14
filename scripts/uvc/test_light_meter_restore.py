@@ -50,7 +50,7 @@ start_impl() {
  echo "$1" > "$state/mode"
  echo "$TIDESENSE_UVC_SENSOR_SYNC" > "$state/sensor_sync"
  : > "$state/ready"
- if [ "$#" -gt 1 ]; then : > "$state/phase_lock"; fi
+ if [ "$#" -gt 1 ]; then : > "$state/phase_lock"; : > "$state/phase-ready"; fi
 }
 '''
         self.write_script("run.sh", source.replace(dispatch, stubs + dispatch, 1))
@@ -86,6 +86,21 @@ echo plan > "$4"
         self.assertEqual((self.job / "survey.bin").read_text().strip(), "--meter")
         self.assertFalse((self.base / "switch").exists())
         return status["restored_profile"]
+
+    def test_events_phase_status(self):
+        run = str(self.base / "run.sh")
+        subprocess.run([run, "_phase-auto", "events50"], check=True,
+                       env=dict(os.environ, FIT_HIGH="yes"), capture_output=True)
+        def status():
+            return json.loads(subprocess.check_output([run, "phase-status"]))
+        self.assertEqual(status(), dict(live_profile="events50", phase_status="locked"))
+        (self.state / "phase-ready").unlink()
+        self.assertEqual(status()["phase_status"], "failed")
+
+    def test_events_fallback_keeps_event_output(self):
+        (self.state / "mode").write_text("events50")
+        self.assertEqual(self.measure("phase_lock", wide="no"), "events50")
+        self.assertTrue((self.state / "phase-requested").exists())
 
     def test_active_lock_restores_without_extra_capture_when_first_fit_succeeds(self):
         self.assertEqual(self.measure("phase_lock", high="yes"), "400p50-ae-lock")
