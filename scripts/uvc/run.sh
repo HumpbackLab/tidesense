@@ -76,7 +76,7 @@ start_producer() {
  shift 4
  phase_plan=
  case "$producer_mode" in
-  400p50|400p50-ae) phase_plan=${1:-} ;;
+  400p50|400p50-ae|events50) phase_plan=${1:-} ;;
  esac
  set -- --mode "$producer_mode" --ini "$base/sensor_cfg.ini" --device "$producer_video" \
   --ready-file "$state/ready" --maxpacket "$producer_packet"
@@ -84,12 +84,17 @@ start_producer() {
   set -- "$@" --master right
  fi
  if [ -n "$phase_plan" ]; then set -- "$@" --phase-plan "$phase_plan"; fi
+ wait_phase=0
+ if [ "$producer_mode" = events50 ] && [ -n "$phase_plan" ]; then
+  set -- "$@" --phase-ready-file "$state/phase-ready"
+  wait_phase=1
+ fi
  case "$producer_mode" in 480p180|400p210) TIDESENSE_SOC_PWM=1; export TIDESENSE_SOC_PWM ;; esac
  nohup "$base/bin/tidesense_uvc" "$@" </dev/null >>"$log" 2>&1 &
  producer=$!
  echo "$producer" > "$state/pid"
  producer_wait=0
- while [ ! -f "$state/ready" ]; do
+ while [ ! -f "$state/ready" ] || { [ "$wait_phase" = 1 ] && [ ! -f "$state/phase-ready" ]; }; do
   kill -0 "$producer" 2>/dev/null || return 1
   producer_wait=$((producer_wait+1)); [ "$producer_wait" -lt 15 ] || return 1
   sleep 1
@@ -115,10 +120,11 @@ EOF
  printf '%s\n' "$mode" > "$state/mode"
  printf '%s\n' "$sensor_sync" > "$state/sensor_sync"
  case "$mode" in
-  400p50|400p50-ae) if [ "$#" -gt 0 ]; then : > "$state/phase_lock"; fi ;;
+  400p50|400p50-ae|events50) if [ "$#" -gt 0 ]; then : > "$state/phase_lock"; fi ;;
  esac
  fe_only=$(cat "$vi_sysfs/parameters/tidesense_fe_only" 2>/dev/null || :)
  maxpacket=3072
+ [ "$mode" != events50 ] || maxpacket=2048
  case "$mode" in
   480p180|400p210) maxpacket=1024 ;;
   *) [ "$fe_only" != Y ] || fail "load the VI driver with the ISP path enabled" ;;
@@ -222,7 +228,7 @@ fit_wide_phase() {
 start_phase_fallback() {
  "$base/run.sh" _profile-start "$1" "$2" || return 1
  # Keep the lock request separate from the active lock after a failed fit.
- if [ "$3" = 400p50-ae ]; then : > "$state/phase-requested"; fi
+ if [ "$3" = 400p50-ae ] || [ "$3" = events50 ]; then : > "$state/phase-requested"; fi
  set_phase_result fallback
 }
 
@@ -240,16 +246,24 @@ phase_status() {
  live_profile=
  if [ -f "$state/ready" ] && read_pid; then
   live_profile=$(cat "$state/mode")
-  case "$live_profile" in 400p40|400p50|400p50-ae|800p60|480p180|400p210) ;; *) live_profile= ;; esac
-  if [ -f "$state/phase_lock" ]; then live_profile=$live_profile-lock; fi
+  case "$live_profile" in events50|400p40|400p50|400p50-ae|800p60|480p180|400p210) ;; *) live_profile= ;; esac
+  if [ "$live_profile" != events50 ] && [ -f "$state/phase_lock" ]; then live_profile=$live_profile-lock; fi
  fi
  phase_status=$(cat "$phase_result" 2>/dev/null || :)
  case "$phase_status" in measuring|locked|fallback|failed) ;; *) phase_status=idle ;; esac
- if [ "$phase_status" = locked ] && [ "$live_profile" != 400p50-lock ] && [ "$live_profile" != 400p50-ae-lock ]; then phase_status=idle; fi
+ if [ "$phase_status" = locked ] && [ "$live_profile" != 400p50-lock ] && [ "$live_profile" != 400p50-ae-lock ]; then
+  if [ "$live_profile" != events50 ]; then phase_status=idle
+  elif [ ! -f "$state/phase-ready" ]; then phase_status=failed
+  fi
+ fi
  printf '{"live_profile":"%s","phase_status":"%s"}\n' "$live_profile" "$phase_status"
 }
 
 case "${1:-status}" in
+ apply-profile)
+  [ "$#" -eq 2 ] && [ "$2" = events50 ] || fail 'Usage: run.sh apply-profile events50'
+  queue_phase events50
+  ;;
  apply-auto)
   [ "$#" -eq 1 ] || fail 'apply-auto takes no arguments'
   mkdir "$switch" 2>/dev/null || fail 'USB switch or measurement is already running'
@@ -317,7 +331,7 @@ case "${1:-status}" in
   ;;
  _phase-auto)
   phase_mode=${2:-400p50}
-  case "$phase_mode" in 400p50|400p50-ae) ;; *) fail "Invalid phase profile" ;; esac
+  case "$phase_mode" in 400p50|400p50-ae|events50) ;; *) fail "Invalid phase profile" ;; esac
   work=
   trap 'rc=$?; trap - EXIT; set +e
    if [ "$(cat "$phase_result" 2>/dev/null)" = measuring ]; then set_phase_result failed; fi
@@ -344,7 +358,7 @@ case "${1:-status}" in
    fi
    restore
   fi
-  [ "$phase_mode" != 400p50-ae ] || previous=400p50-ae
+  case "$phase_mode" in 400p50-ae|events50) previous=$phase_mode ;; esac
   work=$(mktemp -d "$base/.phase-auto.XXXXXX")
   retry_wide() {
    [ -x "$base/bin/tidesense_phase_meter" ] && [ -s "$work/register.bin" ] || return 1
@@ -384,6 +398,11 @@ case "${1:-status}" in
    fi
    [ "$#" -le 3 ] || fail "Usage: run.sh start [MODE] [PHASE_PLAN]"
    [ ! -d "$state" ] || fail "already active; use status/stop"
+   if [ "${2:-}" = events50 ]; then
+    [ "$#" -eq 2 ] || fail 'events50 measures its own phase plan'
+    queue_phase events50
+    exit 0
+   fi
    if [ "${2:-}" = 400p50-ae-lock ]; then
     queue_phase 400p50-ae
     exit 0

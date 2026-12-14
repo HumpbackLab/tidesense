@@ -7,7 +7,7 @@
 volatile sig_atomic_t ts_stopped;
 static void stop(int sig) { (void)sig; ts_stopped = 1; }
 static void usage(const char *program) {
- fprintf(stderr, "Usage: %s --ini SENSOR.ini [--device /dev/videoN | --capture OUTPUT.mjpg --frames N] [--mode 400p40|400p50|400p50-ae|800p60|480p180|400p210] [--phase-plan FILE] [--phase-meter FILE] [--master left|right] [--quality 1..99] [--ready-file PATH] [--maxpacket 1024|2048|3072]\n", program);
+ fprintf(stderr, "Usage: %s --ini SENSOR.ini [--device /dev/videoN | --capture OUTPUT.mjpg --frames N] [--mode 400p40|400p50|400p50-ae|events50|800p60|480p180|400p210] [--phase-plan FILE] [--phase-meter FILE] [--master left|right] [--quality 1..99] [--ready-file PATH] [--maxpacket 1024|2048|3072]\n", program);
 }
 static unsigned interval(const struct ts_mode *mode) {
  return (10000000U + mode->fps / 2) / mode->fps;
@@ -34,7 +34,11 @@ int main(int argc, char **argv) {
   if (i + 1 >= argc) { usage(argv[0]); free(src); return 2; }
   const char *key = argv[i++], *v = argv[i];
   if (!strcmp(key, "--ini")) src->ini = v;
-  else if (!strcmp(key, "--mode")) src->mode = ts_mode_find(v);
+  else if (!strcmp(key, "--mode")) {
+   src->events = !strcmp(v, "events50");
+   src->mode = ts_mode_find(v);
+  }
+  else if (!strcmp(key, "--phase-ready-file")) src->phase_ready_path = v;
   else if (!strcmp(key, "--device")) device = v;
   else if (!strcmp(key, "--capture")) capture = v;
   else if (!strcmp(key, "--phase-plan")) phase_plan = v;
@@ -65,7 +69,10 @@ int main(int argc, char **argv) {
   free(src); return 2;
  }
  int phase_profile = !strcmp(src->mode->name, "400p50") || !strcmp(src->mode->name, "400p50-ae");
- if (src->phase_meter_path && (!capture || (src->mode->fps != 210 && src->mode->fps != 50) || phase_plan)) {
+ if (src->phase_ready_path && (!src->events || !phase_plan)) {
+  usage(argv[0]); free(src); return 2;
+ }
+ if (src->phase_meter_path && (src->events || !capture || (src->mode->fps != 210 && src->mode->fps != 50) || phase_plan)) {
   fprintf(stderr, "Phase metering requires a 210 or 50 fps file capture.\n");
   free(src);
   return 2;

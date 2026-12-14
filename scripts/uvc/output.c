@@ -49,6 +49,7 @@ static size_t prepare(struct output *o, struct ts_source *src, uint8_t *dst, siz
  uint64_t skipped = o->skipped;
  if (o->last_frame) skipped += o->frame->seq - o->last_frame - 1;
  unsigned flags = o->discontinuity ? TS_FLAG_DISCONTINUITY : 0;
+ if (src->events) flags |= TS_FLAG_EVENT_IMAGE;
  if (o->frame->pair_drops != o->last_pair_drops) flags |= TS_FLAG_PAIR_DROP;
  size_t size = ts_metadata(o->meta, o->frame, &src->imu, o->samples, n, drops, skipped, flags);
  size_t bytes = ts_jpeg_with_metadata(dst, capacity, o->frame, o->meta, size);

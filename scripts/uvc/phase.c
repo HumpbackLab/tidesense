@@ -27,6 +27,15 @@ int64_t ts_phase_error(const struct ts_phase_plan *plan, uint64_t edge_ns) {
  return error;
 }
 
+unsigned ts_phase_row_ns(uint64_t elapsed_ns, uint64_t frames, unsigned fps, unsigned lines) {
+ if (!frames || !fps || !lines || frames > 10000 || fps > 1000 || lines > 65535) return 0;
+ uint64_t expected = frames * 1000000000ULL / fps;
+ if (elapsed_ns < expected - expected / 50 || elapsed_ns > expected + expected / 50) return 0;
+ uint64_t divisor = frames * lines;
+ uint64_t row = (elapsed_ns + divisor / 2) / divisor;
+ return row >= 5000 && row <= 30000 ? (unsigned)row : 0;
+}
+
 unsigned ts_phase_frame_lines(unsigned center_lines, unsigned row_ns, int64_t error_ns) {
  /* Change the next four frame intervals to remove about half the phase error.
   * Limit the trim to 0.4 ms and a single VTS high-byte interval. */
@@ -41,4 +50,11 @@ unsigned ts_phase_frame_lines(unsigned center_lines, unsigned row_ns, int64_t er
  if (next < lower) return (unsigned)lower;
  if (next > upper) return (unsigned)upper;
  return (unsigned)next;
+}
+
+int ts_phase_converged(unsigned *stable, int64_t error_ns) {
+ /* Require four consecutive control updates within 0.35 ms. */
+ if (error_ns < -350000 || error_ns > 350000) *stable = 0;
+ else if (*stable < 4) ++*stable;
+ return *stable == 4;
 }

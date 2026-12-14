@@ -68,6 +68,17 @@ class ProtocolTests(unittest.TestCase):
                 self.assertTrue(meta["flags"] & 32)
                 self.assertEqual(len(meta["imu"]), 10)
 
+    def test_event_image_flag_and_filter(self):
+        for args, expected in [([], False), (["events50"], True)]:
+            stream = subprocess.check_output([str(self.executable), "50", "0", *args])
+            meta = decode.metadata(next(decode.iter_jpegs(io.BytesIO(stream))))
+            self.assertEqual(meta["event_image"], expected)
+            self.assertEqual(meta["exposure_ns"], 0)
+        binary = self.root / "event-test"
+        subprocess.run(["cc", "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
+                        str(HERE / "test_event_preview.c"), "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+
     def test_stream_rates_and_exports(self):
         source = self.root / "capture.mjpg"
         source.write_bytes(self.stream)

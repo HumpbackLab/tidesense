@@ -1,6 +1,7 @@
 /* Capture synchronized mono8 and format one side-by-side MJPEG UVC frame. */
 #define _GNU_SOURCE
 #include "tidesense.h"
+#include "event_preview.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -197,7 +198,8 @@ static void camera_failure(struct ts_source *src) {
 }
 struct phase_clock {
  uint64_t first_edge, first_sequence;
- unsigned center_lines, row_ns, last_lines, updates;
+ unsigned center_lines, row_ns, last_lines, updates, stable;
+ int locked;
 };
 
 static int follow_phase(struct ts_source *src, struct phase_clock *clock,
@@ -211,14 +213,26 @@ static int follow_phase(struct ts_source *src, struct phase_clock *clock,
  if (elapsed_frames < 24 || elapsed_frames % 4) return 0;
  unsigned master = src->master_camera_id;
  if (!clock->center_lines) {
-  int high = ov9281_read_register(master, 0x380e);
-  int low = ov9281_read_register(master, 0x380f);
-  if (high < 0 || low < 0) return -1;
-  unsigned lines = (unsigned)(high << 8 | low);
-  if (lines < 300) return -1;
-  uint64_t divisor = elapsed_frames * lines;
-  clock->row_ns = (edge - clock->first_edge + divisor / 2) / divisor;
-  if (clock->row_ns < 5000 || clock->row_ns > 30000) return -1;
+  unsigned lines;
+  if (src->events) {
+   /* Before the first trim the ISP uses its configured frame length.
+    * Live I2C reads during AE returned 1032 instead of 1092 on OV9281.
+    * Derive VTS from the same mode as fps_set and validate against FSIN. */
+   const OV9281_MODE_S *timing = ov9281_get_mode(master);
+   if (!timing || !src->mode->fps) return -1;
+   lines = (unsigned)(timing->u32VtsDef * timing->f32MaxFps / src->mode->fps);
+   clock->row_ns = ts_phase_row_ns(edge - clock->first_edge, elapsed_frames, src->mode->fps, lines);
+   if (!clock->row_ns) return -1;
+  } else {
+   int high = ov9281_read_register(master, 0x380e);
+   int low = ov9281_read_register(master, 0x380f);
+   if (high < 0 || low < 0) return -1;
+   lines = (unsigned)(high << 8 | low);
+   if (lines < 300) return -1;
+   uint64_t divisor = elapsed_frames * lines;
+   clock->row_ns = (edge - clock->first_edge + divisor / 2) / divisor;
+   if (clock->row_ns < 5000 || clock->row_ns > 30000) return -1;
+  }
   uint64_t frame_interval = src->phase.light_period_ns * (100 / src->mode->fps);
   clock->center_lines = (frame_interval + clock->row_ns / 2) / clock->row_ns;
   if ((clock->center_lines >> 8) != (lines >> 8) ||
@@ -243,6 +257,15 @@ static int follow_phase(struct ts_source *src, struct phase_clock *clock,
  }
  if (clock->updates++ == 0 || clock->updates % 20 == 0)
   fprintf(stderr, "uvc: phase trim error_ns=%lld vts=%u\n", (long long)error, next);
+ if (src->phase_ready_path) {
+  int locked = ts_phase_converged(&clock->stable, error);
+  if (locked && !clock->locked) {
+   FILE *ready = fopen(src->phase_ready_path, "w");
+   if (!ready || fclose(ready)) return -1;
+  }
+  if (!locked && clock->locked && remove(src->phase_ready_path)) return -1;
+  clock->locked = locked;
+ }
  return 0;
 }
 
@@ -255,6 +278,12 @@ static void *sensor_worker(void *arg) {
  struct phase_clock phase = {0};
  bool auto_exposure = !strcmp(src->mode->name, "400p50-ae");
  FILE *meter = NULL;
+ struct ExposureGrid grids[2] = {0};
+ uint8_t *refs = NULL;
+ if (src->events) {
+  refs = malloc(2u * src->mode->width * src->mode->height);
+  if (!refs) goto fail;
+ }
  if (src->phase_meter_path) {
   meter = fopen(src->phase_meter_path, "wb");
   if (!meter) { perror(src->phase_meter_path); goto fail; }
@@ -272,9 +301,24 @@ static void *sensor_worker(void *arg) {
   unsigned width = src->mode->width, height = src->mode->height;
   for (unsigned p = 0; p < 2; ++p) {
    const tide_cam_frame *frame = &pair->frames[p];
-   for (unsigned row = 0; row < height; ++row)
-    memcpy(mapped + row * layout.u32MainStride + p * width,
-           frame->data + (size_t)row * frame->stride, width);
+   int reset = !captured || pair->fsin_sequence != previous + 1;
+   unsigned ratio = refs ? exposure_ratio(&grids[p], frame->data, frame->stride, reset) : 256;
+   for (unsigned row = 0; row < height; ++row) {
+    const uint8_t *pixels = frame->data + (size_t)row * frame->stride;
+    /* The physical left sensor is inverted. Keep ordinary UVC ordering unchanged. */
+    int invert = src->rotate_event_left && p == 0;
+    unsigned y = invert ? height - 1 - row : row;
+    uint8_t *dst = mapped + y * layout.u32MainStride + p * width;
+    if (!refs) {
+     memcpy(dst, pixels, width);
+     continue;
+    }
+    uint8_t *ref = refs + (p * height + row) * width;
+    if (ratio != 256) adjust_reference(ref, ratio);
+    ts_event_row(dst, pixels, ref, width, reset);
+    if (invert) ts_reverse_row(dst, width);
+   }
+   if (refs) ts_event_filter(mapped + p * width, layout.u32MainStride, width, height);
   }
   out->seq = pair->fsin_sequence;
   out->fsin_ns = pair->fsin_timestamp_ns;
@@ -332,10 +376,12 @@ static void *sensor_worker(void *arg) {
             info.u32ExpTime, info.u32AGain, info.u32ISPDGain, info.u8AveLum);
   }
  }
+ free(refs);
  if (meter && fclose(meter)) camera_failure(src);
  free(out);
  return NULL;
 fail:
+ free(refs);
  if (meter) fclose(meter);
  camera_failure(src);
  free(out);
@@ -428,6 +474,7 @@ int ts_source_open(struct ts_source *src) {
   fprintf(stderr, "uvc: cannot load camera settings: %s\n", error);
   return -1;
  }
+ src->rotate_event_left = src->events && !(config.inverted_cameras & 1u);
  int continuous = src->sensor_sync;
  if (continuous) {
   if (sensor_init(src, config) || ts_imu_open(&src->imu)) return -1;

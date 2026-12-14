@@ -121,7 +121,7 @@ def metadata(jpeg):
                                 gyro_rad_s=[v * gyro_scale for v in axes[3:]], flags=sample_flags))
         return dict(version=version, frame_seq=seq, left_vi_ns=left, right_vi_ns=right,
                     left_ref=left_ref, right_ref=right_ref, camera_hz=camera_hz, imu_hz=imu_hz,
-                    flags=flags, imu_ring_drops=drops, skipped_frames=skipped,
+                    flags=flags, event_image=bool(flags & 64), imu_ring_drops=drops, skipped_frames=skipped,
                     accel_scale=accel_scale, gyro_scale=gyro_scale, imu=samples, **sync)
     raise ValueError("TideSense APP15 metadata missing")
 

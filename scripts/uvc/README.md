@@ -102,3 +102,16 @@ Linux 主机可通过 `v4l2-ctl --list-devices` 查找 UVC 视频节点。普通
 头标志分别表示单调时钟、IMU 间隔或饱和、IMU 缓冲覆盖、双目配对丢弃及首次输出或重新开流。样本标志表示采样间隔过长或某轴饱和。若 USB 主机丢帧，该帧携带的 IMU 样本也可能丢失；接收端应检查图像与样本序号。
 
 字段定义和解析实现见 [protocol.c](protocol.c)、[decode.py](decode.py)。板端验证记录见 [VALIDATION.md](VALIDATION.md)。
+
+## 双目模拟事件档 events50
+
+在板端 UVC 目录执行 `./run.sh apply-profile events50`。USB 重新枚举后，执行
+`./run.sh phase-status` 检查 `live_profile` 是否为 `events50`。切档不修改开机配置。
+`measuring` 表示测光中，`locked` 表示相对启动测光计划已收敛，`fallback` 表示保持自动曝光和事件输出但未锁相。
+`failed` 时检查 uvc.log。光源变化后重新切入。退出用 `./run.sh stop`，重连后可用 `./run.sh start 400p40` 恢复普通图像。
+
+电脑端选择 MJPEG 1280×400，目标 50 fps。两眼各 640×400，左目已配置硬件倒转时不再软件旋转。
+每眼独立累计亮度变化，补偿全局曝光变化并过滤孤立像素。增亮为白、变暗为黑、静止为灰。
+首帧和同步序号跳变后重置参考图。大面积同向变化可能被补偿，孤立小目标可能被过滤。
+APP15 标志位 0x40 标识模拟事件图，decode.py 返回 event_image。保留原有 IMU 和帧时间。
+帧式模拟无法提供逐事件时间或计数，不适合直接作为常规灰度 VIO 输入。

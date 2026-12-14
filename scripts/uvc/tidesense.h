@@ -20,6 +20,7 @@
 #define TS_FLAG_PAIR_DROP 8U
 #define TS_FLAG_DISCONTINUITY 16U
 #define TS_FLAG_FSIN_MONOTONIC 32U
+#define TS_FLAG_EVENT_IMAGE 64U
 #define TS_GAIN_ONE_Q10 1024U
 
 struct ts_mode {
@@ -42,6 +43,8 @@ void ts_phase_meter(struct ts_phase_sample *, unsigned eye, const uint8_t *, uns
 int ts_phase_fit_files(const char *survey, const char *registration, const char *output);
 int ts_phase_load(const char *, struct ts_phase_plan *, uint64_t max_age_ns, uint64_t now_ns);
 int64_t ts_phase_error(const struct ts_phase_plan *, uint64_t edge_ns);
+unsigned ts_phase_row_ns(uint64_t elapsed_ns, uint64_t frames, unsigned fps, unsigned lines);
+int ts_phase_converged(unsigned *stable, int64_t error_ns);
 unsigned ts_phase_frame_lines(unsigned center_lines, unsigned row_ns, int64_t error_ns);
 
 struct ts_sample {
@@ -80,6 +83,8 @@ struct ts_source {
  struct ts_phase_plan phase;
  const char *ini;
  const char *phase_meter_path;
+ const char *phase_ready_path;
+ int events, rotate_event_left;
  const struct ts_mode *mode;
 };
 extern volatile sig_atomic_t ts_stopped;
