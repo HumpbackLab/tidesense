@@ -116,7 +116,7 @@ int main(int argc, char** argv) {
       "SCHUR_JPEG_QUALITY=1..99 enables direct VI JPEG + native DDS stereo images (default 0=off).\n"
       "JPEG runs in an application thread with no rate limiter; slow encoding/publishing backpressures capture.\n"
       "For calibration, record raw data with tidesense_record and export to Kalibr; no separate capture mode.\n"
-      "VIO modes acquire SC7U22 accel/gyro at 200Hz. Use run.sh with IMU_DEVICE=auto.\n"
+      "VIO modes use the SPI2 IIO IMU. Use run.sh with IMU_DEVICE=auto.\n"
       "IMU prediction defaults ON: IMU-rate ROS poses; POSES.csv stays visual-rate.\n"
       "SCHUR_PREDICTION=0 disables prediction; SCHUR_PREDICTION_CSV=<path> saves predicted poses.\n"
       "Camera modes run the stereo visual frontend without IMU. FRAMES defaults to 120; 0 runs until Ctrl-C.\n"
@@ -197,13 +197,20 @@ int main(int argc, char** argv) {
     std::shared_ptr<svo::ImuHandler> imu;
     if (use_imu) {
       imu_cal = svo::ImuHandler::loadCalibrationFromFile(calibration);
+      if (live_vio) {
+        tide_cam_caps caps{};
+        if (tide_cam_query_caps(&caps) || !caps.hardware_sync_fps.den)
+          throw std::runtime_error("Cannot determine the live IMU sampling rate");
+        const unsigned rate = 10 * caps.hardware_sync_fps.num / caps.hardware_sync_fps.den;
+        if (smoke) imu_cal.imu_rate = rate;
+        else if (imu_cal.imu_rate != rate)
+          throw std::runtime_error("Live IMU requires calibration imu_rate: " + std::to_string(rate));
+      }
       if (imu_cal.delay_imu_cam != 0.0)
         throw std::runtime_error("Pre-align IMU/camera timestamps and set delay_imu_cam to zero");
       auto imu_init = svo::ImuHandler::loadInitializationFromFile(calibration);
       imu = std::make_shared<svo::ImuHandler>(imu_cal, imu_init, svo::IMUHandlerOptions());
     }
-    if (live_vio && imu_cal.imu_rate != 200)
-      throw std::runtime_error("Live SC7U22 requires calibration imu_rate: 200");
     int64_t camera_offset_ns = camera && yaml["live_camera_time_offset_ns"] ? yaml["live_camera_time_offset_ns"].as<int64_t>() : 0;
     if (camera_offset_ns < -1000000000LL || camera_offset_ns > 1000000000LL)
       throw std::runtime_error("live_camera_time_offset_ns must be within +/-1 second");
@@ -245,7 +252,7 @@ int main(int argc, char** argv) {
     if (camera && !smoke) {
       poses.open(argv[live_vio ? 4 : 3]);
       if (!poses) throw std::runtime_error("Cannot open pose output");
-      poses << (live_vio ? "# stereo + real 200Hz SC7U22 IMU; camera PTS offset applied\n" :
+      poses << (live_vio ? "# stereo + live IIO IMU, camera PTS offset applied\n" :
                            "# visual-only, no IMU; timestamp is left VI arrival PTS\n")
             << "#timestamp_ns,px,py,pz,qx,qy,qz,qw\n";
     }
@@ -306,8 +313,9 @@ int main(int argc, char** argv) {
         if (recording) recording->setImuMetadata(live_imu->recordingMetadata());
         live_ready_ns = clockNs(CLOCK_MONOTONIC)+100000000ULL;
       }
-      std::cout << (live_vio ? "Live stereo + SC7U22 200Hz IMU\n" : "Live stereo visual frontend, IMU disabled\n")
-                << "Camera timestamp offset_ns=" << camera_offset_ns << " (uncalibrated if zero)\n";
+      if (live_vio) std::cout << "Live stereo + " << live_imu->rateHz() << " Hz SPI2 IMU\n";
+      else std::cout << "Live stereo visual frontend, IMU disabled\n";
+      std::cout << "Camera timestamp offset_ns=" << camera_offset_ns << " (uncalibrated if zero)\n";
     }
     std::ofstream timings;
     if (const char* timing_path = std::getenv("SCHUR_TIMING_CSV")) {

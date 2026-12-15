@@ -39,7 +39,7 @@ def matrix(value):
     return {'rows': value.shape[0], 'cols': value.shape[1], 'data': value.ravel().tolist()}
 
 
-def convert(chain, imu_document):
+def convert(chain, imu_document, *, nominal_rate=200):
     if not isinstance(chain, dict) or set(chain) != {'cam0', 'cam1'}:
         raise ValueError('Expected exactly cam0 (left) and cam1 (right)')
     if not isinstance(imu_document, dict):
@@ -56,12 +56,12 @@ def convert(chain, imu_document):
         raise ValueError('IMU model must be scale-misalignment for raw SI input')
     if not np.allclose(transform(imu.get('T_i_b', np.eye(4)), 'T_i_b'),
                        np.eye(4), atol=1e-8, rtol=0):
-        raise ValueError('T_i_b must be identity: body axes must be SC7U22 chip axes')
+        raise ValueError('T_i_b must be identity: body axes must be IMU chip axes')
     if float(imu.get('time_offset', 0)) != 0:
         raise ValueError('Nonzero IMU time_offset is unsupported')
     rate = positive(imu['update_rate'], 'update_rate')
-    if abs(rate - 200) > 10:
-        raise ValueError('TideSense requires IMU sampling near 200 Hz')
+    if abs(rate - nominal_rate) > 10:
+        raise ValueError(f'TideSense requires IMU sampling near {nominal_rate} Hz')
 
     cameras, transforms, shifts = [], [], []
     for name in ('cam0', 'cam1'):
@@ -104,7 +104,7 @@ def convert(chain, imu_document):
         raise ValueError('Stereo baseline is zero')
     parameters = {'delay_imu_cam': 0.0, 'max_imu_delta_t': 0.01,
                   'acc_max': 16 * 9.80665, 'omega_max': float(np.deg2rad(2000)),
-                  'sigma_integration': 0.0, 'g': 9.80665, 'imu_rate': 200}
+                  'sigma_integration': 0.0, 'g': 9.80665, 'imu_rate': nominal_rate}
     ma = np.asarray(imu['accelerometers']['M'], dtype=float)
     mw = np.asarray(imu['gyroscopes']['M'], dtype=float)
     c = np.asarray(imu['gyroscopes']['C_gyro_i'], dtype=float)
@@ -142,12 +142,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('results', type=Path, help='Completed Kalibr IMU-camera result directory')
     parser.add_argument('--output', type=Path, help='New YAML file (default RESULTS/schurvins.yaml)')
+    parser.add_argument('--imu-rate', type=int, choices=(200, 208), default=200,
+                        help='Nominal recording rate (SC7U22: 200, LSM6DSO: 208)')
     args = parser.parse_args()
     try:
         camera_path = args.results / 'imucam-camchain-imucam.yaml'
         imu_path = args.results / 'imucam-imu.yaml'
         result, shifts = convert(yaml.safe_load(camera_path.read_text()),
-                                 yaml.safe_load(imu_path.read_text()))
+                                 yaml.safe_load(imu_path.read_text()), nominal_rate=args.imu_rate)
         text = ('# Source: imucam-camchain-imucam.yaml + imucam-imu.yaml\n'
                 '# T_B_C = inverse(T_cam_imu), row-major; cam0=left, cam1=right.\n'
                 '# Paired images use cam0 time shift; delay_imu_cam stays zero.\n'

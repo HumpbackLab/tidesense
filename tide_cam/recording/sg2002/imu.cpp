@@ -8,6 +8,8 @@ struct TideRecordingImu::Impl : LiveImu {
 TideRecordingProfile tideRecordingProfile()
 {
     auto profile = defaultSynchronizedProfile(64, 200);
+    const auto rate = profile.caps.hardware_sync_fps;
+    profile.imu_hz = 10 * rate.num / rate.den;
     profile.camera.allow_partial = 1;
     return profile;
 }

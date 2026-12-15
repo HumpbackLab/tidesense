@@ -14,8 +14,8 @@ This repository provides the board SDK, sensor drivers, calibration, recording, 
 | SoC | SG2002, Arm Cortex-A53 |
 | Stereo cameras | OV9281 global shutter, 50 mm nominal baseline |
 | Left / right camera | 7-bit I²C addresses 0x10 / 0x60, 2 / 1 MIPI lanes; right camera mounted upside down (180°) |
-| IMU | SC7U22 over SPI, INT1 interrupt timestamps, 200 Hz |
-| Synchronization | One stereo FSIN trigger every 10 IMU interrupts, nominally 20 Hz |
+| IMU | SPI2 auto-detects SC7U22 (200 Hz) or LSM6DSO (208 Hz), with INT1 interrupt timestamps |
+| Synchronization | One stereo FSIN trigger every 10 IMU interrupts, nominally 20 Hz or 20.8 Hz |
 | Storage | SD-only boot; no SPI NOR/NAND required |
 | Connectivity | USB RNDIS, device address 192.168.123.99 |
 

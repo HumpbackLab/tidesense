@@ -1,6 +1,6 @@
 # TideSense SchurVINS
 
-在 SG2002 的 Cortex-A53 上运行双目惯性 VIO。实时图像由 `tide_cam` 在进程内采集：两路 OV9281 默认 640×400、硬件同步约 20 Hz；SC7U22 IMU 以 200 Hz 提供中断时间戳。相机时间戳取 VI 到达时间，图像保持原始方向。程序默认通过原生 ROS 2 DDS 发布位姿，也支持现场录制和离线回放。
+在 SG2002 的 Cortex-A53 上运行双目惯性 VIO。`tide_cam` 在进程内采集两路 OV9281，默认 640×400。SC7U22 的标称频率为 IMU 200 Hz、双目 20 Hz，LSM6DSO 为 IMU 208 Hz、双目 20.8 Hz。相机保留 VI 到达时间和原始图像方向，IMU 采用 INT1 中断时间戳。程序默认通过原生 ROS 2 DDS 发布位姿，也支持现场录制和离线回放。
 
 原生 DDS 构建支持可选的左右 JPEG 图像发布：`SCHUR_JPEG_QUALITY=80` 开启，默认关闭。
 由应用工作线程调用 `tide_cam` 直接编码 VI 原始缓冲，再发布两个 CompressedImage topic；
@@ -31,7 +31,7 @@ cd /mnt/data/schurvins-gcc11-native-dds
 SCHUR_PREDICTION=0 ./run.sh --vio schurvins.yaml auto /mnt/data/poses.csv 0
 ```
 
-`auto` 查找 SC7U22 IIO 设备，最后的 `0` 表示持续运行；按 Ctrl-C 正常停止并释放 FSIN、相机和 IIO。`poses.csv` 保存视觉校正位姿。启动时保持设备静止，并让双目看到有纹理的场景。曝光上限从设备 `camera.conf` 读取，详情见 [tide_cam](../../tide_cam/README.md)。
+`auto` 查找 SPI2 上的 IIO IMU。最后的 `0` 表示持续运行，按 Ctrl-C 停止并释放 FSIN、相机和 IIO。`poses.csv` 保存视觉校正位姿。启动时保持设备静止，并让双目看到有纹理的场景。曝光上限从设备 `camera.conf` 读取，详情见 [tide_cam](../../tide_cam/README.md)。
 
 原生 DDS 默认发布 `/tidesense/pose` 和 `/tidesense/tracking`，电脑端 ROS 2 可直接订阅，无需 Agent。若要关闭发布，设置 `SCHUR_ROS=0`。固定 peer 的可选配置见 [native_dds/README.md](native_dds/README.md)。
 

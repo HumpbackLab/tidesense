@@ -4,7 +4,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 usage() {
   cat <<'HELP'
 Usage: scripts/calibration/kalibr.sh ROS1_FILE.bag|ROS2_BAG_DIR [options]
-       scripts/calibration/kalibr.sh --export-schurvins RESULTS_DIR [--output NEW_YAML]
+       scripts/calibration/kalibr.sh --export-schurvins RESULTS_DIR [--imu-rate 200|208] [--output NEW_YAML]
   --output DIR       New output directory (default: BAG_DIR-kalibr-TIMESTAMP)
   --target YAML      AprilGrid target (default: TideSense A4 6x4, 32 mm)
   --lens MODE        wide (pinhole-radtan, default) or fisheye (pinhole-equi)
@@ -13,6 +13,7 @@ Usage: scripts/calibration/kalibr.sh ROS1_FILE.bag|ROS2_BAG_DIR [options]
   --cam YAML         Existing stereo camchain (required with --imu-cam)
   --imu YAML         Measured IMU noise/rate/topic configuration (required with --imu-cam)
                      IMU model is always scale-misalignment on raw SI input
+  --imu-rate 200|208  Nominal rate for SchurVINS export (default 200; LSM6DSO uses 208)
   --estimate-g-sensitivity  Also fit gyro acceleration sensitivity (default: fixed zero)
   --allan            Analyze a stationary ROS 2 IMU bag; write curves and noise YAML
   --imu-topic TOPIC  Allan IMU topic (default: /tidesense/imu)
@@ -42,6 +43,7 @@ convert_only=0
 imu_cam=0
 cam=
 imu=
+imu_rate_args=()
 estimate_g_sensitivity=0
 stereo_options=0
 allan=0
@@ -53,6 +55,11 @@ while [[ $# -gt 0 ]]; do
     --cam|--imu) [[ $# -ge 2 ]] || { usage >&2; exit 2; }
       if [[ $1 == --cam ]]; then cam=$2; else imu=$2; fi; shift 2 ;;
     --imu-cam) imu_cam=1; shift ;;
+    --imu-rate)
+      case "${2:-}" in
+        200|208) imu_rate_args=(--imu-rate "$2"); shift 2 ;;
+        *) echo 'Supported --imu-rate values: 200 and 208' >&2; exit 2 ;;
+      esac ;;
     --lens) [[ $# -ge 2 ]] || { usage >&2; exit 2; }
       stereo_options=1
       case "$2" in
@@ -88,7 +95,7 @@ if [[ $imu_cam == 1 ]]; then
   cam=$(realpath -- "$cam"); imu=$(realpath -- "$imu")
   [[ -f $cam && -f $imu ]] || { echo 'Missing camera/IMU YAML file' >&2; exit 2; }
 else
-  [[ -z $cam && -z $imu ]] || { echo '--cam and --imu require --imu-cam' >&2; exit 2; }
+  [[ -z $cam && -z $imu && ${#imu_rate_args[@]} == 0 ]] || { echo '--cam, --imu, and --imu-rate require --imu-cam' >&2; exit 2; }
 fi
 input_path=/input
 if [[ -f "$bag" && "$bag" == *.bag ]]; then
@@ -161,7 +168,7 @@ if [[ $convert_only == 0 ]]; then
   done
   if [[ $imu_cam == 1 ]]; then
     cp -- "$here/kalibr/export_schurvins.py" "$output/export_schurvins.py"
-    "${run[@]}" python3 /output/export_schurvins.py /output \
+    "${run[@]}" python3 /output/export_schurvins.py /output "${imu_rate_args[@]}" \
       2>&1 | tee "$output/schurvins-export.log"
   fi
 fi

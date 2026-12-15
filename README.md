@@ -16,8 +16,8 @@
 | 主控 | SG2002，Arm Cortex-A53 |
 | 双目 | OV9281 全局快门，设计基线 50 mm |
 | 左 / 右 | I²C 7 位地址 0x10 / 0x60，MIPI 2 / 1 lane，右相机倒装 180° |
-| IMU | SC7U22，SPI，INT1 中断时间戳，200 Hz |
-| 同步 | 每 10 次 IMU 中断触发双目 FSIN，名义 20 Hz |
+| IMU | SPI2 自动识别 SC7U22（200 Hz）或 LSM6DSO（208 Hz），INT1 中断时间戳 |
+| 同步 | 每 10 次 IMU 中断触发一次双目 FSIN，标称 20 Hz 或 20.8 Hz |
 | 存储 | 纯 SD 启动，无需 SPI NOR/NAND |
 | 连接 | USB RNDIS，设备地址 192.168.123.99 |
 

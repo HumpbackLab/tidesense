@@ -1,6 +1,6 @@
-# SC7U22 实时 IMU + 双目
+# TideSense 实时 IMU + 双目
 
-实时入口将两路 OV9281 640×400 / 20fps 和 SC7U22 六轴 200Hz 数据送入 SchurVINS。
+实时入口将双目图像和六轴惯性数据送入 SchurVINS。默认采集尺寸为 640×400。
 纯视觉 `--camera` / `--camera-smoke`、离线 CSV 和合成自检入口仍可使用。
 
 ## 设备运行
@@ -18,11 +18,18 @@ cd /mnt/data/schurvins-gcc11-static-micro-ros
 以上使用默认 SD 镜像路径及随包的当前测试板参数；其他硬件需换成本板标定。
 关闭 micro-ROS 编译的独立包目录为 `/mnt/data/schurvins-gcc11-static`。
 
-`auto` 按 IIO 名称 `sc7u22` 和物理 SPI2 控制器 `0x041a0000` 查找 `/dev/iio:deviceN`。
-也可直接指定 IIO 设备节点。程序不再绑定 spidev 或在用户态访问 IMU 寄存器。
-需要安装配套的新内核、设备树和厂商模块；旧内核只有 spidev 时明确报错，不回退到轮询。
+`auto` 在物理 SPI2 控制器 `0x041a0000` 下查找 `sc7u22` 或 `lsm6dso`。
+也可直接指定对应的 `/dev/iio:deviceN`。
 
-## 采集与融合
+## LSM6DSO
+
+- 内核启动时读取 WHO_AM_I 自动识别。LSM6DSO 和 SC7U22 共用采集驱动，每种芯片各提供一个 IIO 节点。
+- LSM6DSO 以 208 Hz 交付六轴样本，布局与 SC7U22 一致。每条样本携带 INT1 硬中断的单调时钟时间戳。每 10 个 INT1 边沿产生一次双目 FSIN，标称 20.8 Hz。
+- 加速度计量程为 ±16 g，陀螺仪为 ±2000°/s。录制器从 IIO 读取对应的 SI 换算尺度。由旧版 ±2 g / ±250°/s 数据得到的 IMU 噪声和内参应在新量程下复核。
+- 通过 IIO 节点的 `diagnostics` 和 `fsin_diagnostics` 查看驱动状态。正式 VIO 使用本机联合标定和 `imu_rate: 208`。
+- 400 Hz IMU 的 UVC 配置适用于 SC7U22。LSM6DSO 可使用数据集录制器采集双目和 IMU。
+
+## SC7U22 采集与融合
 
 - 内核 `drivers/iio/imu/sc7u22.c` 驱动拥有 SPI2 和 INT1。
   INT1 接 SG2002 pin 53 / SD1_D1 / PWR_GPIO20，推挽高有效、上升沿中断。
@@ -76,14 +83,14 @@ Kalibr 导出不会把某次采集拟合的零偏固定为长期偏移。
 不再保存第二套校准系数。读取测试输出标称 SI 数据；判断标定精度应使用经过统一模型的 VIO 数据。
 数值检查目标为 `schurvins_imu_intrinsics_test`，覆盖完整矩阵、输出偏移、交叉敏感项和重复补偿防护。
 
-`--vio` 要求两路尺寸相同的真实双目标定（640×400、640×480 或 1280×800）及 `imu_params` / `imu_initialization`，其中 `imu_rate: 200`。
+`--vio` 要求两路尺寸相同的真实双目标定（640×400、640×480 或 1280×800）及 `imu_params` / `imu_initialization`。SC7U22 使用 `imu_rate: 200`，LSM6DSO 使用 `imu_rate: 208`。
 `T_B_C` 的 B 必须是上述芯片 IMU 坐标系，不能把原来相机坐标系的双目标定直接当成惯性外参。
 需要实际测定噪声、偏置、相机—IMU 外参与时间偏移。
 
 左 VI PTS 和 IMU 都使用单调时钟，但 VI PTS 是图像到达时间，IMU 是硬中断响应时间。
 INT 时间不包含用户态调度和 SPI 读取延迟，但仍存在 GPIO/CPU 中断响应延迟和传感器内部滤波延迟。
 这不等于曝光中心和惯性物理测量时刻已精确对齐；需要重新标定相机–IMU 时间偏移。
-标定复用通用 `tidesense_record`，保存原始双目和 200 Hz IMU，使用本驱动的 IRQ 时间戳。详见 [联合标定说明](CALIBRATION.md)。
+标定使用 `tidesense_record` 保存原始双目、IMU 数据与中断时间戳。详见 [联合标定说明](CALIBRATION.md)。
 可在 YAML 顶层填入已标定的 `live_camera_time_offset_ns`（有符号整数）：
 
 ```yaml

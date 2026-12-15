@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Consume SC7U22 IIO scans. Sensor configuration and timestamps belong to kernel.
+// Consume the common six-axis IIO scan from the SPI2 IMU.
 #include "live_imu.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -44,13 +44,13 @@ LiveImu::LiveImu(const std::string& requested, std::function<void(const ImuSampl
     for (size_t i=0;i<paths.gl_pathc;++i) {
      std::string path=paths.gl_pathv[i], name;
      std::ifstream(path+"/name") >> name;
-     if (name!="sc7u22") continue;
+     if (name!="sc7u22" && name!="lsm6dso") continue;
      device="/dev/"+path.substr(path.rfind('/')+1);
      break;
     }
    }
    globfree(&paths);
-   if (device=="auto") throw std::runtime_error("Cannot find SC7U22 IIO device");
+   if (device=="auto") throw std::runtime_error("Cannot find TideSense IIO IMU");
   }
  }
  fd_=open(device.c_str(),O_RDONLY|O_NONBLOCK|O_CLOEXEC);
@@ -62,26 +62,30 @@ LiveImu::LiveImu(const std::string& requested, std::function<void(const ImuSampl
   std::string link="/sys/dev/char/"+std::to_string(major(st.st_rdev))+":"+std::to_string(minor(st.st_rdev));
   if (!realpath(link.c_str(),path)) throw std::runtime_error("Cannot resolve IIO sysfs");
   sysfs_=path;
-  if (value(sysfs_+"/name")!="sc7u22") throw std::runtime_error("Expected SC7U22 IIO driver; spidev polling is no longer supported");
-  if (value(sysfs_+"/buffer/enable")!="0") throw std::runtime_error("SC7U22 IIO buffer already enabled");
+  sensor_=value(sysfs_+"/name");
+  if (sensor_!="sc7u22" && sensor_!="lsm6dso") throw std::runtime_error("Expected TideSense IIO IMU");
+  rate_hz_=sensor_=="lsm6dso" ? 208 : 200;
+  if (value(sysfs_+"/buffer/enable")!="0") throw std::runtime_error("IMU IIO buffer already enabled");
   setting("current_timestamp_clock","monotonic");
   const char* channels[]={"in_accel_x","in_accel_y","in_accel_z","in_anglvel_x","in_anglvel_y","in_anglvel_z","in_timestamp"};
   for (int i=0;i<7;++i) {
    std::string prefix="scan_elements/"+std::string(channels[i]);
    if (value(sysfs_+"/"+prefix+"_index")!=std::to_string(i) ||
        value(sysfs_+"/"+prefix+"_type")!=(i==6?"le:s64/64>>0":"le:s16/16>>0"))
-    throw std::runtime_error("Unexpected SC7U22 IIO scan layout");
+    throw std::runtime_error("Unexpected six-axis IIO scan layout");
    setting(prefix+"_en","1");
   }
-  if (value(sysfs_+"/in_accel_sampling_frequency")!="200" ||
-      value(sysfs_+"/in_anglvel_sampling_frequency")!="200")
-   throw std::runtime_error("SC7U22 must sample at 200 Hz");
+  const auto rate=std::to_string(rate_hz_);
+  if (value(sysfs_+"/in_accel_sampling_frequency")!=rate ||
+      value(sysfs_+"/in_anglvel_sampling_frequency")!=rate)
+   throw std::runtime_error(sensor_ + " must sample at " + rate + " Hz");
   accel_scale_=std::stod(value(sysfs_+"/in_accel_scale"));
   gyro_scale_=std::stod(value(sysfs_+"/in_anglvel_scale"));
   std::cerr << "imu: nominal SI input; intrinsics are applied only by the estimator adapter\n";
   setting("buffer/length","512"); setting("buffer/watermark","1");
   setting("buffer/enable","1"); enabled_=true;
-  std::cerr << "imu: SC7U22 " << device << " IIO 200Hz, INT1 hard-IRQ CLOCK_MONOTONIC timestamps\n";
+  std::cerr << "imu: " << sensor_ << ' ' << device << " IIO " << rate_hz_
+            << " Hz, INT1 hard-IRQ CLOCK_MONOTONIC timestamps\n";
   worker_=std::thread(&LiveImu::acquire,this);
  } catch (...) { powerDown(); close(fd_); fd_=-1; throw; }
 }
@@ -97,7 +101,7 @@ void LiveImu::acquire() {
    uint8_t scans[24*32];
    ssize_t bytes=::read(fd_,scans,sizeof(scans));
    if (bytes<0 && (errno==EAGAIN || errno==EINTR)) continue;
-   if (bytes<=0 || bytes%24) throw std::runtime_error("Invalid SC7U22 IIO scan read");
+   if (bytes<=0 || bytes%24) throw std::runtime_error("Invalid six-axis IIO scan read");
    for (ssize_t n=0;n<bytes;n+=24) {
     ImuSample sample{}; sample.stamp_ns=le64(scans+n+16);
     for (int axis=0;axis<3;++axis) {
@@ -116,7 +120,7 @@ void LiveImu::acquire() {
       throw std::runtime_error("IMU sample timing gap reaches SchurVINS 15ms limit; refusing invalid integration");
      max_gap_=std::max(max_gap_,gap); if (gap>7500000) ++late_;
     } else first_=sample.stamp_ns;
-    if (queue_.size()>=2000) throw std::runtime_error("IMU history full (10s)");
+    if (queue_.size()>=10 * rate_hz_) throw std::runtime_error("IMU history full (10s)");
     queue_.push_back(sample); last_=sample.stamp_ns; ++samples_;
     high_water_=std::max(high_water_,queue_.size()); ready_.notify_one();
    }
@@ -168,8 +172,8 @@ void LiveImu::report() const {
 
 YAML::Node LiveImu::recordingMetadata() const {
  YAML::Node n;
- n["sensor"]="sc7u22"; n["frame"]="imu_chip_xyz";
- n["sampling_frequency_hz"]=200;
+ n["sensor"]=sensor_; n["frame"]="imu_chip_xyz";
+ n["sampling_frequency_hz"]=rate_hz_;
  n["imu_value_domain"]="raw_si";
  n["intrinsics_applied"]=false;
  n["accel_scale_m_s2_per_lsb"]=accel_scale_;

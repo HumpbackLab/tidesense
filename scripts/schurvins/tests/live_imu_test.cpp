@@ -38,9 +38,9 @@ int main(int argc,char**argv) {
    <<" min_gap_ms="<<min_gap*1e-6<<" max_gap_ms="<<max_gap*1e-6<<" max_delivery_age_ms="<<max_age*1e-6
    <<" gyro_rad_s="<<gyro_sum[0]/count<<","<<gyro_sum[1]/count<<","<<gyro_sum[2]/count
    <<" accel_m_s2="<<acc_sum[0]/count<<","<<acc_sum[1]/count<<","<<acc_sum[2]/count<<'\n';
-  if(interrupted || rate<190 || rate>210 || norm_sum/count<4.9 || norm_sum/count>14.8)
+  if(interrupted || std::abs(rate-imu.rateHz())>0.05*imu.rateHz() || norm_sum/count<4.9 || norm_sum/count>14.8)
    throw std::runtime_error("IMU rate/static gravity check failed (keep board stationary)");
-  std::cout<<"SC7U22 200HZ PASS (SI units, increasing hard-IRQ timestamps; not calibrated accuracy)\n";
+  std::cout<<"IMU "<<imu.rateHz()<<" Hz PASS (SI units, increasing hard-IRQ timestamps)\n";
   return 0;
  }catch(const std::exception& e){std::cerr<<"Error: "<<e.what()<<'\n';return 1;}
 }
