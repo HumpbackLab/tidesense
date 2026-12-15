@@ -3,7 +3,19 @@
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/env.sh"
 sdk_image="$CV610_SDK_DIR/output/tidesense_nano/image"
-base="$CV610_SDK_DIR/boards/tidesense_nano/pub/rootfs_musl_arm"
+board_pub="$CV610_SDK_DIR/boards/tidesense_nano/pub"
+suffix=
+if [[ $NANO_BUILD_MODE == debug ]]; then
+    suffix=debug_
+fi
+base="$board_pub/rootfs_${suffix}musl_arm"
+board_image="$board_pub/hi3516cv610_image_${suffix}musl"
+for file in boot_image.bin nor_env.bin uImage nor_burn_table.xml; do
+    if ! cmp -s "$board_image/$file" "$sdk_image/$file"; then
+        echo "Run the Nano sdk build with NANO_BUILD_MODE=$NANO_BUILD_MODE before packaging" >&2
+        exit 1
+    fi
+done
 recorder="$NANO_BUILD/recorder/recorder"
 stage=$(mktemp -d "$NANO_BUILD/tmp/image.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT

@@ -10,6 +10,11 @@ export CV610_SDK_DIR="$TIDESENSE_SDK/Hi3516CV610"
 export OPENVINS_ROOT="$TIDESENSE_SDK/openvins"
 export TIDE_CAM_DIR="$TIDESENSE_SDK/tide_cam"
 export NANO_BUILD="$TIDESENSE_SDK/install/nano"
+export NANO_BUILD_MODE=${NANO_BUILD_MODE:-debug}
+case "$NANO_BUILD_MODE" in
+    debug|release) ;;
+    *) echo 'NANO_BUILD_MODE must be debug or release' >&2; return 1 ;;
+esac
 export TIDE_CAM_BACKEND=CV610
 export ARMHF_PREFIX="$OPENVINS_ROOT/deps/armhf"
 export DATASET_NANO_DEPS="$NANO_BUILD/src"

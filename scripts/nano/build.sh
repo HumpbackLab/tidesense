@@ -27,7 +27,7 @@ if [[ $target == all || $target == sdk ]]; then
     (
         export PATH="$NANO_BUILD/venv/bin:$PATH"
         cd "$CV610_SDK_DIR/build"
-        bash build.sh tidesense_nano all
+        bash build.sh tidesense_nano all "$NANO_BUILD_MODE"
     )
 fi
 if [[ $target == all || $target == image ]]; then

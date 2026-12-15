@@ -7,6 +7,8 @@ source scripts/nano/env.sh
 JOBS=4 bash "$TIDESENSE_SDK/scripts/nano/build.sh" all
 ```
 
+固件默认使用 debug 配置。需要 release 固件时，在构建和打包步骤都设置 `NANO_BUILD_MODE=release`。
+
 ## 主机环境
 
 验证环境为 Ubuntu 22.04 x86_64，使用系统的 ARM hard-float 交叉编译器和 ROS 2 Humble 的主机 IDL 工具。多版本 ROS 共存时，设置 `TIDESENSE_ROS_SETUP` 指向所需的 `setup.bash`。首次构建需要联网并能读取 [nano.xml](../nano.xml) 中的两个仓库及其子模块。可通过 `PIP_INDEX_URL` 选择 Python 软件源。
@@ -62,3 +64,7 @@ qemu-arm -cpu cortex-a7 "$NANO_BUILD/openvins/arm-fp32/openvins_imu_feed_test"
 ```
 
 构建不会连接设备或烧写闪存。
+
+## USB 烧写恢复
+
+SPI NOR 的 FIT 头、默认配置或 zImage magic 无效，或者 U-Boot 找不到 `bootcmd` 时，会进入原厂 USB 烧写。内核正常时，可在 BurnTool 按地址写入 ASCII `USB!`（十六进制 `55 53 42 21`）到 `0x0F0000`，再重启。恢复完成后擦除 `0x0F0000` 起的 64 KiB 扇区。BurnTool 先开始等待连接，再给板子上电。
