@@ -5,6 +5,8 @@
 基于 SG2002 的双目视觉惯性里程计，在 Arm Cortex-A53 上运行 Linux 与 VIO。
 本仓库提供板级 SDK、传感器驱动、标定、录制及 VIO 工具。
 
+单目 Hi3516CV610 机型请参阅 [TideSense Nano 开发环境与镜像构建](scripts/nano/README.md)。
+
 ## 硬件
 
 ![TideSense 双目视觉惯性里程计硬件](assets/tidesense-hardware.png)

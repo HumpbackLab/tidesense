@@ -24,7 +24,7 @@ target_link_libraries(joint_depth PUBLIC depth_engine -Wl,--start-group
   "${TPU}/lib/libcviruntime-static.a" "${TPU}/lib/libcvikernel-static.a"
   "${TPU}/lib/libz.a" -Wl,--end-group pthread dl rt m)
 add_executable(tidesense_vio_depth main.cpp combined_ros.cpp
-  "${SENSOR}/live_camera.cpp" "${SENSOR}/live_imu.cpp")
+  "${SENSOR}/live_camera.cpp" "${SENSOR}/../../tide_cam/recording/sg2002/live_imu.cpp")
 foreach(module rpg_common vikit/vikit_common vikit/vikit_cameras vikit/vikit_solver
     svo_common svo_vio_common svo_direct svo_tracker svo_img_align svo)
   target_include_directories(tidesense_vio_depth PRIVATE "${SDK}/SchurVINS/${module}/include")

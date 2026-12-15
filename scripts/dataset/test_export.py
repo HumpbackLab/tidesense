@@ -94,6 +94,35 @@ class ExportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'checksum'):
             e.validate(self.src, 0)
 
+    def test_normalized_mono_export_counts_both_kinds_of_drops(self):
+        import zstandard
+        from rosbags.highlevel import AnyReader
+        (self.src/'calibration.yaml').unlink()
+        meta = dict(schema='tidesense-dataset-v3', complete=True, camera_count=1, pairs=3,
+                    imu_samples=41, camera_gap_limit_ns=250000000,
+                    dropped_frames=2, dropped_capture_frames=1, dropped_queue_frames=1)
+        (self.src/'metadata.yaml').write_text(yaml.safe_dump(meta))
+        codec = zstandard.ZstdCompressor(write_checksum=True)
+        with (self.src/'frames.bin').open('wb') as stream:
+            stream.write(b'TIDESENSE_ZST_V1\n')
+            for i, (sequence, reference) in enumerate(((1, 0xffffffff), (2, 1), (4, 3))):
+                stamp = 1000000000+i*50000000
+                header = e.HEADER.pack(0x54444341, 1, 640, 400, sequence, stamp, 0, reference, 0, 1, 0)
+                packet = codec.compress(header + bytes(e.PIXELS))
+                stream.write(struct.pack('<I', len(packet)) + packet)
+        out = self.root/'mono'
+        report = e.export(self.src, out, write_bag=True)
+        self.assertEqual((report['dropped_capture_frames'], report['dropped_queue_frames']), (1, 1))
+        self.assertTrue((out/'mav0/cam0/data/1000000000.png').is_file())
+        self.assertFalse((out/'mav0/cam1').exists())
+        with AnyReader([out/'dataset.bag']) as reader:
+            self.assertEqual({c.topic for c in reader.connections}, {'/cam0/image_raw', '/imu0'})
+
+        meta['dropped_capture_frames'] = 0
+        (self.src/'metadata.yaml').write_text(yaml.safe_dump(meta))
+        with self.assertRaisesRegex(ValueError, 'drop count'):
+            e.validate(self.src, 0)
+
     def test_reject_truncation(self):
         p = self.src/'frames.bin'
         with p.open('r+b') as f:

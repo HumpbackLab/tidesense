@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+
+cd "${TIDE_CAM_CV610_PREFIX:-/usr}/lib/tidesense-nano/modules"
+load() {
+    name=$1
+    shift
+    [ -d "/sys/module/$name" ] || insmod "$name.ko" "$@"
+}
+
+# Match the reserved DDR range to the running Nano firmware. Existing boards
+# may still boot with the original NOR environment.
+case " $(cat /proc/cmdline) " in
+    *" mem=64m "*) mmz=anonymous,0,0x44000000,64M ;;
+    *" mem=32m "*) mmz=anonymous,0,0x42000000,96M ;;
+    *) echo "Unsupported TideSense Nano Linux memory layout" >&2; exit 1 ;;
+esac
+load sys_config
+load ot_osal proc_show=0
+load ot_mmz anony=1 mmz_allocator=ot "mmz=$mmz" mem_process_isolation=1
+load ot_base logmpp_show=0
+load ot_user_irq
+load ot_user_proc
+load ot_sys
+load ot_mipi_rx
+load ot_user_irq_mmap

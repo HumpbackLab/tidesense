@@ -20,6 +20,7 @@ class TideCamera {
  private:
   std::string error(int status) const;
   tide_cam* camera_=nullptr;
+  unsigned camera_count_=0;
   bool allow_partial_=false;
   std::mutex stop_mutex_;
 };

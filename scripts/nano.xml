@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+    <project name="openvins" revision="main" remote_url="https://github.com/HumpbackLab/"/>
+    <project name="Hi3516CV610" revision="main" remote_url="https://github.com/HumpbackLab/"/>
+</manifest>

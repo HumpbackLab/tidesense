@@ -77,7 +77,7 @@ typedef struct {
     uint32_t exposure_max_us;
     uint32_t jpeg_quality; /* 0=disabled (default), 1..99=direct VI JPEG encoding. */
     /* Preview only: deliver available cameras independently. Default 0 requires
-     * a complete stereo pair. Incompatible with direct VI JPEG encoding. */
+     * a complete set of cameras on stereo boards. Incompatible with direct VI JPEG encoding. */
     uint32_t allow_partial;
     uint32_t inverted_cameras; /* Bit (1u << camera_id) selects 180° rotation. Default 0. */
 } tide_cam_config;
@@ -102,11 +102,11 @@ typedef struct {
     const uint8_t *data;
     uint64_t data_size;
     uint64_t timestamp_ns; /* VI PTS in CLOCK_MONOTONIC. See timestamp_kind. */
-    uint32_t sensor_sequence; /* VI time_ref, wraps as uint32_t. */
+    uint32_t sensor_sequence; /* One count per source frame, wraps as uint32_t. */
 } tide_cam_frame;
 
 typedef struct {
-    uint64_t sequence;
+    uint64_t sequence; /* One count per frame set accepted from the backend, before queueing. */
     uint64_t timestamp_ns; /* First available camera's VI timestamp. */
     uint32_t camera_count; /* Delivered frames; use camera_id to identify each. */
     tide_cam_sync sync; /* Configured synchronization, not an accuracy claim. */
