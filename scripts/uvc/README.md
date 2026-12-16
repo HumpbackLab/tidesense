@@ -95,28 +95,8 @@ USB 重连后，在电脑的相机应用中选择 **MJPEG 1280×400、50 fps**�
 
 ## 高速双目模拟事件
 
-`events210` 用于捕捉快速运动。双目以 210 fps 为目标，每隔约 4.76 ms 比较一次亮度，
-每对输入各生成一张左右拼接事件图。亮度上升显示为白色，下降显示为黑色，变化不足时显示为灰色。
-没有跨帧拖影叠加。帧中保留 FSIN 序号、帧时间戳、实际曝光时间和 IMU 数据。
-UVC 最多缓存三帧以吸收短暂的调度延迟。新会话从最新帧开始，首帧只附带此前 10 ms 内的 IMU 样本。
-每帧只能表示该采样周期内的净亮度变化，不能解析周期内单独事件的时间。
-
-在 UVC 应用目录运行 `./run.sh apply-profile events210`。USB 重连后执行
-`./run.sh phase-status`。成功时 `live_profile` 为 `events210`，`phase_status` 为 `idle`，
-表示无需灯光锁相。切换期间为 `measuring`，失败时为 `failed`。切档不会保存开机配置。
-可用 `./run.sh apply-profile events50` 恢复自动曝光与灯光锁相，或用 `./run.sh stop` 停止。
-
-此档使用两路 RAW8 与板载 PWM 同步，需要与 400p210 相同的内核、VI 模块和接线。
-请使用明亮稳定的光源。默认固定曝光 500 µs、JPEG 质量 30。可在启动时调整，
-例如 `EVENTS210_EXPOSURE_US=1000 EVENTS210_QUALITY=25 ./run.sh apply-profile events210`。
-曝光可设 50～4500 µs，传感器按行量化。曝光越长越容易产生运动模糊。
-JPEG 质量范围 1～99。USB 高速模式每微帧 1024 字节，210 fps 下理论上限约 39 KB/帧，
-协议与 IMU 还需占用部分带宽。运动区域密集时若出现跳帧，可先降低 JPEG 质量。
-
-Windows 可用 `python events210.py --preview --seconds 30` 预览，默认显示上限 60 fps，
-每个收到的原始帧均参与统计。用 `--save motion.mjpg` 保存原始流，再用
-`python events210.py --file motion.mjpg --replay-fps 30` 逐帧慢放。实时采集需 FFmpeg
-或 imageio-ffmpeg，显示图像还需 OpenCV 与 NumPy。仅分析文件时只需 Python 标准库。
+新增 `events210` 档位，双目以 210 fps 同步采集，每眼 640×400，采用固定曝光。
+每约 4.76 ms 生成一帧模拟事件图，方便观察快速运动。支持原始视频保存和慢放。
 
 ## 50 fps 防频闪档
 
