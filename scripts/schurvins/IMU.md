@@ -23,7 +23,7 @@ cd /mnt/data/schurvins-gcc11-static-micro-ros
 
 ## LSM6DSO
 
-- 内核启动时读取 WHO_AM_I 自动识别。LSM6DSO 和 SC7U22 共用采集驱动，每种芯片各提供一个 IIO 节点。
+- `tidesense_imu` 在启动时读取 WHO_AM_I 自动识别，注册一个六轴 IIO 节点。LSM6DSO 的寄存器配置与数据解码在 `tidesense_lsm6dso.c` 中。
 - LSM6DSO 以 208 Hz 交付六轴样本，布局与 SC7U22 一致。每条样本携带 INT1 硬中断的单调时钟时间戳。每 10 个 INT1 边沿产生一次双目 FSIN，标称 20.8 Hz。
 - 加速度计量程为 ±16 g，陀螺仪为 ±2000°/s。录制器从 IIO 读取对应的 SI 换算尺度。由旧版 ±2 g / ±250°/s 数据得到的 IMU 噪声和内参应在新量程下复核。
 - 通过 IIO 节点的 `diagnostics` 和 `fsin_diagnostics` 查看驱动状态。正式 VIO 使用本机联合标定和 `imu_rate: 208`。
@@ -31,7 +31,7 @@ cd /mnt/data/schurvins-gcc11-static-micro-ros
 
 ## SC7U22 采集与融合
 
-- 内核 `drivers/iio/imu/sc7u22.c` 驱动拥有 SPI2 和 INT1。
+- `sc7u22.c` 处理 Silan 芯片的寄存器和数据格式。`tidesense_imu_core.c` 管理 SPI2、IIO 和 INT1。
   INT1 接 SG2002 pin 53 / SD1_D1 / PWR_GPIO20，推挽高有效、上升沿中断。
 - VIO 使用默认 **200 Hz**、加速度 ±16g、陀螺仪 ±2000°/s、`NORM_AVG4` 带宽模式。
   这是 200 Hz 主数据通道支持的最少平均模式：加速度计平均 2 次、陀螺仪平均 4 次；
