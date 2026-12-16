@@ -100,8 +100,7 @@ static int sensor_init(const struct ts_source *src, tide_cam_config config) {
  /* Buffer encoder scheduling jitter. After a missed input, publish the
   * next matched pair with its original FSIN sequence. */
  config.queue = TIDE_CAM_FIFO_DROP_OLDEST;
- /* Limit capture backlog to two waiting pairs in the high-rate event path. */
- config.buffer_count = src->events && src->mode->fps == 210 ? 3 : 8;
+ config.buffer_count = 8;
  char error[256];
  int rc = tide_cam_open(&config, &camera, error, sizeof(error));
  if (rc) fprintf(stderr, "uvc: tide_cam open failed (%s): %s\n", tide_cam_status_string(rc), error);
