@@ -25,6 +25,9 @@ static VB_POOL encoder_pool = VB_INVALID_POOLID;
 static VIDEO_FRAME_INFO_S composite;
 static VB_CAL_CONFIG_S layout;
 static uint8_t *mapped;
+static VB_BLK spare_block = VB_INVALID_HANDLE;
+static VIDEO_FRAME_INFO_S spare;
+static uint8_t *spare_map;
 static unsigned isp_fps;
 #define TRY(call) do { int err = (call); if (err) { \
  fprintf(stderr, "uvc: %s failed (%#x)\n", #call, err); return -1; } } while (0)
@@ -97,7 +100,8 @@ static int sensor_init(const struct ts_source *src, tide_cam_config config) {
  /* Buffer encoder scheduling jitter. After a missed input, publish the
   * next matched pair with its original FSIN sequence. */
  config.queue = TIDE_CAM_FIFO_DROP_OLDEST;
- config.buffer_count = 8;
+ /* Limit capture backlog to two waiting pairs in the high-rate event path. */
+ config.buffer_count = src->events && src->mode->fps == 210 ? 3 : 8;
  char error[256];
  int rc = tide_cam_open(&config, &camera, error, sizeof(error));
  if (rc) fprintf(stderr, "uvc: tide_cam open failed (%s): %s\n", tide_cam_status_string(rc), error);
@@ -111,7 +115,7 @@ static int encoder_init(const struct ts_source *src) {
  unsigned width = mode->width, height = mode->height;
  COMMON_GetPicBufferConfig(width * 2, height, PIXEL_FORMAT_YUV_PLANAR_420,
   DATA_BITWIDTH_8, COMPRESS_MODE_NONE, DEFAULT_ALIGN, &layout);
- VB_POOL_CONFIG_S config = {.u32BlkSize = layout.u32VBSize, .u32BlkCnt = 1};
+ VB_POOL_CONFIG_S config = {.u32BlkSize = layout.u32VBSize, .u32BlkCnt = src->events && mode->fps == 210 ? 2 : 1};
  encoder_pool = CVI_VB_CreatePool(&config);
  if (encoder_pool == VB_INVALID_POOLID) return -1;
  block = CVI_VB_GetBlock(encoder_pool, layout.u32VBSize);
@@ -133,6 +137,20 @@ static int encoder_init(const struct ts_source *src) {
  if (!mapped) return -1;
  memset(mapped, 128, layout.u32VBSize); /* Mono: neutral U and V for standard YUV420 JPEG. */
  for (int p = 0; p < 3; ++p) f->pu8VirAddr[p] = mapped + f->u64PhyAddr[p] - f->u64PhyAddr[0];
+ if (config.u32BlkCnt == 2) {
+  spare_block = CVI_VB_GetBlock(encoder_pool, layout.u32VBSize);
+  if (spare_block == VB_INVALID_HANDLE) return -1;
+  spare = composite;
+  spare_map = CVI_SYS_MmapCache(CVI_VB_Handle2PhysAddr(spare_block), layout.u32VBSize);
+  if (!spare_map) return -1;
+  memset(spare_map, 128, layout.u32VBSize);
+  for (int p = 0; p < 3; ++p) {
+   size_t offset = f->u64PhyAddr[p] - f->u64PhyAddr[0];
+   spare.stVFrame.u64PhyAddr[p] = CVI_VB_Handle2PhysAddr(spare_block) + offset;
+   spare.stVFrame.pu8VirAddr[p] = spare_map + offset;
+  }
+ }
+
  VENC_CHN_ATTR_S attr = {0};
  attr.stVencAttr.enType = PT_MJPEG;
  attr.stVencAttr.u32MaxPicWidth = attr.stVencAttr.u32PicWidth = width * 2;
@@ -154,6 +172,8 @@ static int encoder_init(const struct ts_source *src) {
 static void camera_close(void) {
  if (receiving) CVI_VENC_StopRecvFrame(0);
  if (venc_ready) CVI_VENC_DestroyChn(0);
+ if (spare_map) CVI_SYS_Munmap(spare_map, layout.u32VBSize);
+ if (spare_block != VB_INVALID_HANDLE) CVI_VB_ReleaseBlock(spare_block);
  if (mapped) CVI_SYS_Munmap(mapped, layout.u32VBSize);
  if (block != VB_INVALID_HANDLE) CVI_VB_ReleaseBlock(block);
  if (encoder_pool != VB_INVALID_POOLID) CVI_VB_DestroyPool(encoder_pool);
@@ -161,11 +181,14 @@ static void camera_close(void) {
  if (sys_ready) SAMPLE_COMM_SYS_Exit();
  if (camera && tide_cam_close(camera)) fprintf(stderr, "uvc: tide_cam close failed\n");
 }
-static int encode(struct ts_frame *out) {
+static int submit(struct ts_frame *out) {
  composite.stVFrame.u64PTS = out->left_ns / 1000;
  composite.stVFrame.u32TimeRef = out->left_ref;
  TRY(CVI_SYS_IonFlushCache(composite.stVFrame.u64PhyAddr[0], mapped, layout.u32VBSize));
  TRY(CVI_VENC_SendFrame(0, &composite, 1000));
+ return 0;
+}
+static int collect(struct ts_frame *out) {
  VENC_PACK_S packs[16] = {0};
  VENC_STREAM_S stream = { .pstPack = packs, .u32PackCount = 16 };
  TRY(CVI_VENC_GetStream(0, &stream, 1000));
@@ -185,9 +208,17 @@ static int encode(struct ts_frame *out) {
  }
  return 0;
 }
+static int encode(struct ts_frame *out) {
+ return submit(out) || collect(out);
+}
 static void publish(struct ts_source *src, const struct ts_frame *frame) {
  pthread_mutex_lock(&src->lock);
- memcpy(&src->latest, frame, offsetof(struct ts_frame, jpeg) + frame->size);
+ struct ts_frame *dst = &src->latest;
+ if (src->history) {
+  src->newest = (src->newest + 1) % TS_HISTORY;
+  dst = &src->history[src->newest];
+ }
+ memcpy(dst, frame, offsetof(struct ts_frame, jpeg) + frame->size);
  pthread_mutex_unlock(&src->lock);
 }
 static void camera_failure(struct ts_source *src) {
@@ -279,7 +310,11 @@ static void *sensor_worker(void *arg) {
  bool auto_exposure = !strcmp(src->mode->name, "400p50-ae");
  FILE *meter = NULL;
  struct ExposureGrid grids[2] = {0};
+ const int fast_events = src->events && src->mode->fps == 210;
+ int in_flight = 0;
+ struct ts_frame *pending = NULL;
  uint8_t *refs = NULL;
+ if (fast_events && !(pending = calloc(1, sizeof(*pending)))) goto fail;
  if (src->events) {
   refs = malloc(2u * src->mode->width * src->mode->height);
   if (!refs) goto fail;
@@ -303,6 +338,11 @@ static void *sensor_worker(void *arg) {
    const tide_cam_frame *frame = &pair->frames[p];
    int reset = !captured || pair->fsin_sequence != previous + 1;
    unsigned ratio = refs ? exposure_ratio(&grids[p], frame->data, frame->stride, reset) : 256;
+   if (fast_events) {
+    ts_fast210(mapped + p * width, layout.u32MainStride, frame->data, frame->stride,
+                 refs + p * width * height, ratio, reset, src->rotate_event_left && !p);
+    continue;
+   }
    for (unsigned row = 0; row < height; ++row) {
     const uint8_t *pixels = frame->data + (size_t)row * frame->stride;
     /* The physical left sensor is inverted. Keep ordinary UVC ordering unchanged. */
@@ -318,7 +358,7 @@ static void *sensor_worker(void *arg) {
     ts_event_row(dst, pixels, ref, width, reset);
     if (invert) ts_reverse_row(dst, width);
    }
-   if (refs) ts_event_filter(mapped + p * width, layout.u32MainStride, width, height);
+   if (refs && !fast_events) ts_event_filter(mapped + p * width, layout.u32MainStride, width, height);
   }
   out->seq = pair->fsin_sequence;
   out->fsin_ns = pair->fsin_timestamp_ns;
@@ -354,8 +394,28 @@ static void *sensor_worker(void *arg) {
    consecutive = 1;
   }
   previous = out->seq;
-  if (encode(out)) goto fail;
-  publish(src, out);
+  if (!fast_events) {
+   if (encode(out)) goto fail;
+   publish(src, out);
+  } else {
+   /* Consume the preceding JPEG with its own metadata before reusing
+    * that buffer. While VENC runs, fill the other buffer from RAW8. */
+   if (in_flight) {
+    in_flight = 0;
+    if (collect(pending)) goto fail;
+    publish(src, pending);
+    out->size = pending->size;
+   }
+   if (submit(out)) goto fail;
+   in_flight = 1;
+   memcpy(pending, out, offsetof(struct ts_frame, jpeg));
+   VIDEO_FRAME_INFO_S tmp = composite;
+   composite = spare;
+   spare = tmp;
+   uint8_t *swap = mapped;
+   mapped = spare_map;
+   spare_map = swap;
+  }
   if (!atomic_load(&src->ready) && consecutive >= READY_STEREO_FRAMES) {
    uint64_t measured = (out->fsin_ns - start_ready) * out->fps;
    uint64_t expected = (consecutive - 1) * 1000000000ULL;
@@ -363,7 +423,7 @@ static void *sensor_worker(void *arg) {
     atomic_store(&src->ready, 1);
   }
   if (!first) first = out->fsin_ns;
-  if (++captured == 1 || captured % 400 == 0) {
+  if (++captured == 1 || captured % (fast_events ? 12600 : 400) == 0) {
    fprintf(stderr, "uvc: captured=%llu fps=%.3f JPEG=%zu pair_drops=%llu exposure_ns=%llu\n",
            (unsigned long long)captured,
            out->fsin_ns > first ? (captured - 1) * 1e9 / (out->fsin_ns - first) : 0,
@@ -376,11 +436,15 @@ static void *sensor_worker(void *arg) {
             info.u32ExpTime, info.u32AGain, info.u32ISPDGain, info.u8AveLum);
   }
  }
+ if (in_flight) (void)collect(pending);
+ free(pending);
  free(refs);
  if (meter && fclose(meter)) camera_failure(src);
  free(out);
  return NULL;
 fail:
+ if (in_flight) (void)collect(pending);
+ free(pending);
  free(refs);
  if (meter) fclose(meter);
  camera_failure(src);

@@ -46,6 +46,7 @@ remove_uvc() {
  esac
 }
 start_impl() {
+ if [ "$1" = events210 ] && [ "${FAIL_FAST:-}" = yes ]; then exit 1; fi
  mkdir "$state"
  echo "$1" > "$state/mode"
  echo "$TIDESENSE_UVC_SENSOR_SYNC" > "$state/sensor_sync"
@@ -86,6 +87,30 @@ echo plan > "$4"
         self.assertEqual((self.job / "survey.bin").read_text().strip(), "--meter")
         self.assertFalse((self.base / "switch").exists())
         return status["restored_profile"]
+
+    def test_fast_events_switch_and_recovery(self):
+        run = str(self.base / "run.sh")
+        for fail in (True, False):
+            (self.base / "switch").mkdir(exist_ok=True)
+            (self.base / "phase").write_text("measuring")
+            result = subprocess.run([run, "_events210"], capture_output=True,
+                                    env=dict(os.environ, FAIL_FAST="yes" if fail else "no"))
+            self.assertEqual(result.returncode != 0, fail, result.stderr)
+            status = json.loads(subprocess.check_output([run, "phase-status"]))
+            self.assertEqual(status["live_profile"], "400p50-ae" if fail else "events210")
+            self.assertEqual(status["phase_status"], "failed" if fail else "idle")
+            self.assertFalse((self.base / "switch").exists())
+            self.assertFalse((self.state / "phase_lock").exists())
+
+    def test_fast_events_reject_invalid_settings_before_switch(self):
+        self.write_script("fsin_pwm.sh", "#!/bin/sh\nexit 0\n")
+        (self.base / "switch").rmdir()
+        for key, value in [("EVENTS210_QUALITY", "0"), ("EVENTS210_EXPOSURE_US", "4501")]:
+            result = subprocess.run([self.base / "run.sh", "apply-profile", "events210"],
+                                    env=dict(os.environ, **{key: value}), capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((self.base / "switch").exists())
+            self.assertTrue((self.state / "ready").exists())
 
     def test_events_phase_status(self):
         run = str(self.base / "run.sh")

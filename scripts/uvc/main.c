@@ -7,7 +7,7 @@
 volatile sig_atomic_t ts_stopped;
 static void stop(int sig) { (void)sig; ts_stopped = 1; }
 static void usage(const char *program) {
- fprintf(stderr, "Usage: %s --ini SENSOR.ini [--device /dev/videoN | --capture OUTPUT.mjpg --frames N] [--mode 400p40|400p50|400p50-ae|events50|800p60|480p180|400p210] [--phase-plan FILE] [--phase-meter FILE] [--master left|right] [--quality 1..99] [--ready-file PATH] [--maxpacket 1024|2048|3072]\n", program);
+ fprintf(stderr, "Usage: %s --ini SENSOR.ini [--device /dev/videoN | --capture OUTPUT.mjpg --frames N] [--mode 400p40|400p50|400p50-ae|events50|events210|800p60|480p180|400p210] [--phase-plan FILE] [--phase-meter FILE] [--master left|right] [--quality 1..99] [--exposure-us N] [--ready-file PATH] [--maxpacket 1024|2048|3072]\n", program);
 }
 static unsigned interval(const struct ts_mode *mode) {
  return (10000000U + mode->fps / 2) / mode->fps;
@@ -35,7 +35,7 @@ int main(int argc, char **argv) {
   const char *key = argv[i++], *v = argv[i];
   if (!strcmp(key, "--ini")) src->ini = v;
   else if (!strcmp(key, "--mode")) {
-   src->events = !strcmp(v, "events50");
+   src->events = !strcmp(v, "events50") || !strcmp(v, "events210");
    src->mode = ts_mode_find(v);
   }
   else if (!strcmp(key, "--phase-ready-file")) src->phase_ready_path = v;
@@ -64,8 +64,17 @@ int main(int argc, char **argv) {
   usage(argv[0]); free(src); return 2;
  }
  src->sensor_sync = master_selected || src->mode->fps != 40;
- if (src->exposure_us && strcmp(src->mode->name, "400p50") && !(capture && src->mode->fps > 60)) {
-  fprintf(stderr, "--exposure-us is supported in fixed 400p50 mode and high-rate file captures.\n");
+ int fast_events = src->events && src->mode->fps == 210;
+ if (fast_events && (src->exposure_us > 4500 || src->master_camera_id != 1)) {
+  fprintf(stderr, "events210 requires right sync and exposure <= 4500 us.\n");
+  free(src); return 2;
+ }
+ if (fast_events) {
+  maxpacket = 1024;
+  if (!src->exposure_us) src->exposure_us = 500;
+ }
+ if (!fast_events && src->exposure_us && strcmp(src->mode->name, "400p50") && !(capture && src->mode->fps > 60)) {
+  fprintf(stderr, "--exposure-us requires fixed 400p50, events210 or high-rate file capture.\n");
   free(src); return 2;
  }
  int phase_profile = !strcmp(src->mode->name, "400p50") || !strcmp(src->mode->name, "400p50-ae");
@@ -86,9 +95,13 @@ int main(int argc, char **argv) {
  if (!src->quality) src->quality = src->mode->quality;
  struct sigaction sa = {0}; sa.sa_handler = stop;
  sigaction(SIGINT, &sa, NULL); sigaction(SIGTERM, &sa, NULL);
+ if (fast_events && !capture) {
+  src->history = calloc(TS_HISTORY, sizeof(*src->history));
+  if (!src->history) { perror("events210 history"); free(src); return 1; }
+ }
  int rc = ts_source_open(src);
  if (!rc && src->sensor_sync) rc = ts_source_wait_ready(src);
  if (!rc) rc = capture ? ts_file_run(src, capture, frames) : ts_uvc_run(src, device, ready, maxpacket);
- ts_source_close(src); free(src);
+ ts_source_close(src); free(src->history); free(src);
  return rc ? 1 : 0;
 }

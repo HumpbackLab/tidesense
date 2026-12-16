@@ -1,4 +1,5 @@
 #pragma once
+#include <string.h>
 #include <stdint.h>
 #include <stddef.h>
 #ifdef __ARM_NEON
@@ -126,5 +127,42 @@ static inline void ts_event_filter(uint8_t *image, unsigned stride, unsigned wid
    if (m[x] != 128 && a[x - 1] == 128 && a[x] == 128 && a[x + 1] == 128 && m[x - 1] == 128 &&
        m[x + 1] == 128 && b[x - 1] == 128 && b[x] == 128 && b[x + 1] == 128)
     m[x] = 128;
+ }
+}
+
+/* Single-pass RAW8 contrast detector. Keep references in sensor order.
+ * The noise floor protects dark pixels; fold left rotation into the store. */
+static inline void ts_fast210(uint8_t *dst, unsigned pitch, const uint8_t *src, unsigned stride,
+                              uint8_t *ref, unsigned ratio, int reset, int rotate) {
+ for (unsigned y = 0; y < 400; ++y) {
+  uint8_t *out = dst + (rotate ? 399 - y : y) * pitch;
+  const uint8_t *in = src + stride * y;
+  uint8_t *r = ref + 640 * y;
+  if (reset) {
+   memcpy(r, in, 640);
+   memset(out, 128, 640);
+   continue;
+  }
+  if (ratio != 256) adjust_reference(r, ratio);
+#ifdef __ARM_NEON
+  for (unsigned x = 0; x < 640; x += 16) {
+   uint8x16_t v = vld1q_u8(in + x), old = vld1q_u8(r + x);
+   uint8x16_t threshold = vsraq_n_u8(vdupq_n_u8(7), old, 2);
+   uint8x16_t changed = vcgeq_u8(vabdq_u8(v, old), threshold);
+   uint8x16_t sign = vbslq_u8(vcgtq_u8(v,old), vdupq_n_u8(235), vdupq_n_u8(16));
+   uint8x16_t pixels = vbslq_u8(changed, sign, vdupq_n_u8(128));
+   vst1q_u8(r+x, vbslq_u8(changed, v, old));
+   if (rotate) {
+    pixels = vrev64q_u8(pixels);
+    vst1q_u8(out+624-x, vextq_u8(pixels,pixels,8));
+   } else vst1q_u8(out+x,pixels);
+  }
+#else
+  for (unsigned x = 0; x < 640; ++x) {
+   int d = in[x] - r[x], t = 7 + (r[x] >> 2);
+   out[rotate ? 639-x : x] = d >= t ? 235 : d <= -t ? 16 : 128;
+   if (d >= t || d <= -t) r[x] = in[x];
+  }
+#endif
  }
 }
