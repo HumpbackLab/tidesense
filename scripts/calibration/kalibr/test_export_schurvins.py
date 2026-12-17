@@ -222,6 +222,11 @@ elif '/output/export_schurvins.py' in args:
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
             self.assertEqual(original, output.read_bytes())
             subprocess.run(command + ['--output', str(folder / 'alternate.yaml')], check=True, capture_output=True)
+            imu['imu0']['update_rate'] = 212.112
+            (folder / 'imucam-imu.yaml').write_text(yaml.safe_dump(imu))
+            lsm_output = folder / 'lsm6dso.yaml'
+            subprocess.run(command + ['--imu-rate', '208', '--output', str(lsm_output)], check=True, capture_output=True)
+            self.assertEqual(yaml.safe_load(lsm_output.read_text())['imu_params']['imu_rate'], 208)
 
 
 if __name__ == '__main__':

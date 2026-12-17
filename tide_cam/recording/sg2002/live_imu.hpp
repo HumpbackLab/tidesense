@@ -23,6 +23,7 @@ class LiveImu {
   void stop();
   void report() const;
   void check() const;
+  unsigned rateHz() const { return rate_hz_; }
   YAML::Node recordingMetadata() const;
  private:
   const std::function<void(const ImuSample&)> on_sample_;
@@ -31,7 +32,8 @@ class LiveImu {
   void powerDown() noexcept;
   int fd_ = -1;
   bool enabled_ = false;
-  std::string sysfs_;
+  std::string sysfs_, sensor_;
+  unsigned rate_hz_ = 200;
   double accel_scale_ = 0, gyro_scale_ = 0;
   std::atomic<bool> stopping_{false};
   std::thread worker_;

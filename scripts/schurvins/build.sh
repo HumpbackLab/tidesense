@@ -198,7 +198,7 @@ cp /usr/share/common-licenses/GPL-3 "$out/licenses/GPL-3" 2>/dev/null || true
   printf 'SCHUR_SYNC_OUTLIER_OBSERVATIONS=%s\n' "${SCHUR_SYNC_OUTLIER_OBSERVATIONS:-OFF}"
   printf 'SCHUR_OPT_ALIGN2D_HESSIAN_NEON=%s\nSCHUR_OPT_WARP_AFFINE_NEON=%s\n' "${SCHUR_OPT_ALIGN2D_HESSIAN_NEON:-ON}" "${SCHUR_OPT_WARP_AFFINE_NEON:-ON}"
   printf 'SCHUR_OPT_WARP_TAIL2=%s\n' "${SCHUR_OPT_WARP_TAIL2:-ON}"
-  printf 'LIVE_CAMERA=tide_cam_in_process_dimensions_from_calibration\nLIVE_IMU=SC7U22_IIO_INT1_200Hz\nCAMERA_SYNC=hardware_trigger\n'
+  printf 'LIVE_CAMERA=tide_cam_in_process_dimensions_from_calibration\nLIVE_IMU=SPI2_IIO_INT1_SC7U22_or_LSM6DSO\nCAMERA_SYNC=hardware_trigger\n'
   printf 'IMU_INPUT_DOMAIN=raw_si\nIMU_INTRINSICS=single_stage\n'
   printf 'SCHUR_STATIC=%s\nSOURCE=%s\n' ON "$(git -C "$sdk/SchurVINS" rev-parse HEAD)"
   printf 'SCHUR_ROS_BACKEND=%s\nROS_RUNTIME_DEFAULT=%s\nSCHUR_WITH_MICRO_ROS=%s\nMICRO_ROS_RUNTIME_DEFAULT=OFF\n' "$backend" "$([[ "$backend" == native-dds ]] && echo ON || echo OFF)" "$micro_ros"

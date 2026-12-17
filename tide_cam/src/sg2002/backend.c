@@ -99,14 +99,9 @@ static int find_fsin(char *path)
     if (glob("/sys/bus/iio/devices/iio:device*", 0, NULL, &paths)) return -1;
     int result = -1;
     for (size_t i = 0; i < paths.gl_pathc; ++i) {
-        char name_path[PATH_MAX], name[32], real[PATH_MAX];
+        char real[PATH_MAX];
         long enabled;
-        if (snprintf(name_path, sizeof(name_path), "%s/name", paths.gl_pathv[i]) >= (int)sizeof(name_path)) continue;
-        FILE *f = fopen(name_path, "r");
-        if (!f) continue;
-        int ok = fscanf(f, "%31s", name) == 1;
-        fclose(f);
-        if (ok && !strcmp(name, "sc7u22") && realpath(paths.gl_pathv[i], real) &&
+        if (realpath(paths.gl_pathv[i], real) &&
             strstr(real, "/41a0000.spi2/") &&
             !read_attr(paths.gl_pathv[i], "fsin_enable", &enabled)) {
             snprintf(path, PATH_MAX, "%s", paths.gl_pathv[i]);
@@ -132,7 +127,7 @@ static int fsin(tide_cam_backend *b, int start, char *error)
         else if (enabled) status = TIDE_CAM_BUSY;
         else if (read_attr(b->iio, "in_accel_sampling_frequency", &accel_rate) ||
                  read_attr(b->iio, "in_anglvel_sampling_frequency", &gyro_rate)) status = TIDE_CAM_IO;
-        else if (accel_rate != 200 || gyro_rate != 200) status = TIDE_CAM_UNSUPPORTED;
+        else if (accel_rate != gyro_rate || (gyro_rate != 200 && gyro_rate != 208)) status = TIDE_CAM_UNSUPPORTED;
         else if (write_attr(b->iio, "fsin_pulse_limit", 0)) status = TIDE_CAM_IO;
         else b->fsin_owned = 1;
     } else if (start == 1) {
@@ -144,7 +139,7 @@ static int fsin(tide_cam_backend *b, int start, char *error)
         else b->fsin_owned = 0;
     }
     if (status) snprintf(error, TIDE_CAM_ERROR_SIZE,
-        "FSIN %s failed: requires idle SC7U22 INT1/FSIN kernel, 200 Hz IMU and sysfs write access (%s)",
+        "FSIN %s failed: requires an idle TideSense INT1/FSIN interface and sysfs write access (%s)",
         start == 0 ? "prepare" : start == 1 ? "start" : "stop", tide_cam_status_string(status));
     if (rmdir(FSIN_LOCK) && !status) {
         snprintf(error, TIDE_CAM_ERROR_SIZE, "Cannot release FSIN control lock");
@@ -266,6 +261,10 @@ int tide_backend_caps(tide_cam_caps *caps)
         (1u << TIDE_CAM_SYNC_SENSOR_MASTER),
         TIDE_CAM_CLOCK_MONOTONIC, TIDE_CAM_TIMESTAMP_VI_ARRIVAL,
         {20, 1}, {167, 100}, {60, 1}, {20, 1}};
+    char path[PATH_MAX];
+    long rate;
+    if (!find_fsin(path) && !read_attr(path, "in_anglvel_sampling_frequency", &rate) && rate == 208)
+        caps->hardware_sync_fps = (tide_cam_rate){104, 5};
     return TIDE_CAM_OK;
 }
 
@@ -440,7 +439,7 @@ int tide_backend_open(const tide_cam_config *config, tide_cam_backend **out, cha
     }
     if (config->sync != TIDE_CAM_SYNC_NONE) {
         if (find_fsin(b->iio)) {
-            snprintf(error, TIDE_CAM_ERROR_SIZE, "SC7U22 INT1/FSIN kernel interface not found");
+            snprintf(error, TIDE_CAM_ERROR_SIZE, "TideSense INT1/FSIN kernel interface not found");
             status = sensor_sync ? TIDE_CAM_UNSUPPORTED : TIDE_CAM_IO;
             goto fail;
         }

@@ -111,8 +111,9 @@ VI 帧起始中断时读取 `CLOCK_MONOTONIC`，并非硬件锁存时间，可�
 帧组时间取左目的 VI 时间，保留两路各自时间戳；`sensor_sequence` 保留各路 VI `u32TimeRef`，
 组 `sequence` 从 1 递增。
 
-默认硬件同步由 SC7U22 INT1 每 10 次中断触发 FSIN，要求加速度计和陀螺仪均为 200 Hz；
-库直接操作内核 sysfs，
+默认硬件同步由 IMU 的 INT1 每 10 次中断触发 FSIN。SC7U22 为 200 Hz IMU 和 20 Hz 双目，
+LSM6DSO 为 208 Hz IMU 和 20.8 Hz 双目。库通过 SPI2 IIO 节点发现触发能力和帧率。
+传感器主同步通过同一 IIO 节点接收 FSIN 输入事件。
 可选择 `TIDE_CAM_SYNC_NONE` 自由运行，此时仅按到达时间近邻配对，不保证曝光同步。
 `sync` 表示配置的同步方式，不是独立测量的同步精度。
 
