@@ -1,48 +1,73 @@
-name: Release SD card image
-run-name: Release TideSense ${{ inputs.version }}
+name: Build and release TideSense and Nano firmware
+run-name: ${{ inputs.mode }} TideSense ${{ inputs.version || github.run_id }}
 
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: '版本号 / tag（例如 v1.0.0，按输入原样使用）'
+      mode:
+        description: '发布方式'
+        type: choice
         required: true
+        default: 测试发布
+        options:
+          - 测试发布
+          - 正式发布
+      version:
+        description: '版本号 / tag（正式发布必填，例如 v1.0.0，测试可留空）'
+        required: false
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-sdcard-${{ inputs.version }}
+  group: release-sdcard-${{ inputs.mode == '正式发布' && inputs.version || github.run_id }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
+env:
+  VERSION: ${{ inputs.version }}
+  SD_ASSET: tidesense-${{ inputs.version || format('test-{0}', github.run_id) }}-sdcard.img.xz
+  NANO_ASSET: tidesense-nano-${{ inputs.version || format('test-{0}', github.run_id) }}-nor.tar.gz
+
 jobs:
-  release:
+  prepare:
     runs-on: ubuntu-22.04
-    timeout-minutes: 360
-    defaults:
-      run:
-        shell: bash
-    env:
-      VERSION: ${{ inputs.version }}
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      TIDESENSE_DEV_IMAGE: ghcr.io/humpbacklab/tidesense-dev:ubuntu24.04
-
+    permissions:
+      contents: write
     steps:
-      - name: Check out the triggering commit
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-
-      - name: Validate version and tag the triggering commit
+      - name: Validate version
+        env:
+          MODE: ${{ inputs.mode }}
         run: |
+          if [[ -z "$VERSION" ]]; then
+            if [[ "$MODE" == '测试发布' ]]; then
+              exit 0
+            fi
+            echo '::error::正式发布必须填写版本号。'
+            exit 1
+          fi
           if [[ ! "$VERSION" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,99}$ ]] ||
              ! git check-ref-format "refs/tags/$VERSION"; then
             echo '::error::版本号需为 1–100 个字母、数字或 . _ + -，且是有效的 Git tag。'
             exit 1
           fi
+
+      - uses: actions/checkout@v6
+        if: inputs.mode == '正式发布'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Tag the triggering commit
+        if: inputs.mode == '正式发布'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
           if gh release view "$VERSION" >/dev/null 2>&1; then
             echo '::error::该版本的 Release 已存在，请使用新的版本号。'
             exit 1
@@ -60,6 +85,19 @@ jobs:
             git push origin "refs/tags/$VERSION"
           fi
 
+  sdcard:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    env:
+      TIDESENSE_DEV_IMAGE: ghcr.io/humpbacklab/tidesense-dev:ubuntu24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Free runner disk space
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
@@ -70,7 +108,6 @@ jobs:
 
       - name: Fetch SDK sources and build the SD card image
         run: |
-          # The release token stays on the host and is not passed to SDK builds.
           # Keep this directory writable by the host after the root container exits.
           mkdir -p release
           # Firmware builds need ROS, but do not need the Kalibr image import.
@@ -89,23 +126,88 @@ jobs:
               test -s install/soc_sg2002_tidesense_arm64_sd/tidesense-sdcard.img
             '
 
-      - name: Compress image and generate checksums
+      - name: Compress the SD card image
         run: |
           image="install/soc_sg2002_tidesense_arm64_sd/tidesense-sdcard.img"
-          asset="tidesense-${VERSION}-sdcard.img.xz"
-          xz -T2 -6 --stdout "$image" > "release/$asset"
-          xz --test "release/$asset"
+          xz -T2 -6 --stdout "$image" > "release/$SD_ASSET"
+          xz --test "release/$SD_ASSET"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-sdcard
+          path: |
+            release/${{ env.SD_ASSET }}
+            release/sdk-sources.json
+          compression-level: 0
+          if-no-files-found: error
+
+  nano:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Nano build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git git-lfs curl ca-certificates cmake pkg-config \
+            python3-venv python3-yaml bison flex bc autoconf automake gettext libtool patch \
+            libssl-dev libelf-dev libncurses-dev zlib1g-dev cpio u-boot-tools device-tree-compiler \
+            mtd-utils e2fsprogs fakeroot xz-utils zip unzip rsync xxd gawk bzip2 \
+            gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf qemu-user
+
+      - name: Build the Nano SPI NOR firmware
+        run: |
+          bash scripts/nano/setup.sh
+          bash scripts/nano/build.sh sdk
+          bash scripts/nano/build.sh image
+          cd install/nano
+          sha256sum --check tidesense-nano-nor.tar.gz.sha256
+          mv tidesense-nano-nor.tar.gz "$NANO_ASSET"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-nano
+          path: install/nano/${{ env.NANO_ASSET }}
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    if: inputs.mode == '正式发布'
+    needs: [sdcard, nano]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      - name: Generate release checksums
+        run: |
           cd release
-          sha256sum "$asset" sdk-sources.json > SHA256SUMS
+          sha256sum "$SD_ASSET" "$NANO_ASSET" sdk-sources.json > SHA256SUMS
           sha256sum --check SHA256SUMS
 
       - name: Publish GitHub Release
         run: |
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF
-          解压 \`tidesense-${VERSION}-sdcard.img.xz\`，然后使用 balenaEtcher、dd 或 Win32 Disk Imager 将解压后的 \`.img\` 文件写入 SD 卡。
+          - **TideSense** 解压 \`$SD_ASSET\`，使用 balenaEtcher、dd 或 Win32 Disk Imager 将 \`.img\` 文件写入 SD 卡。
+          - **TideSense Nano** 解压 \`$NANO_ASSET\`，在 BurnTool 中加载 \`image/nor_burn_table.xml\`，将同目录下的镜像烧写到 SPI NOR。
           EOF
           gh release create "$VERSION" \
-            "release/tidesense-${VERSION}-sdcard.img.xz" \
+            "release/$SD_ASSET" "release/$NANO_ASSET" \
             release/SHA256SUMS release/sdk-sources.json \
             --verify-tag --title "TideSense $VERSION" \
             --notes-file "$RUNNER_TEMP/release-notes.md"
