@@ -9,6 +9,16 @@ JOBS=4 bash "$TIDESENSE_SDK/scripts/nano/build.sh" all
 
 固件默认使用 debug 配置。需要 release 固件时，在构建和打包步骤都设置 `NANO_BUILD_MODE=release`。
 
+## TideSense 开发容器
+
+开发镜像使用 Ubuntu 24.04 和 ROS 2 Jazzy，包含 Nano 的 ARM hard-float 交叉编译器、SPI NOR 打包工具和 QEMU。从当前仓库构建并使用本地开发镜像。
+
+```bash
+./scripts/dev-container.sh build
+TIDESENSE_DEV_IMAGE=localhost/tidesense-dev:ubuntu24.04 \
+    ./setup.sh -lc 'JOBS=4 bash scripts/nano/build.sh all'
+```
+
 ## 主机环境
 
 验证环境为 Ubuntu 22.04 x86_64，使用系统的 ARM hard-float 交叉编译器和 ROS 2 Humble 的主机 IDL 工具。多版本 ROS 共存时，设置 `TIDESENSE_ROS_SETUP` 指向所需的 `setup.bash`。首次构建需要联网并能读取 [nano.xml](../nano.xml) 中的两个仓库及其子模块。可通过 `PIP_INDEX_URL` 选择 Python 软件源。

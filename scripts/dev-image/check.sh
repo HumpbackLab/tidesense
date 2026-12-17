@@ -14,6 +14,11 @@ python3 -m pip check
 node --version
 test -x /usr/bin/catatonit
 command -v xxd
+[[ $(arm-linux-gnueabihf-gcc -dumpmachine) == arm-linux-gnueabihf ]]
+[[ $(arm-linux-gnueabihf-g++ -dumpmachine) == arm-linux-gnueabihf ]]
+for tool in fakeroot mkfs.jffs2 mkimage qemu-arm; do
+  command -v "$tool"
+done
 kalibr=localhost/tidesense-calibration:noetic
 podman run --rm -i --init --network=none "$kalibr" bash -es <<'KALIBR'
 python3 /usr/local/lib/tidesense-calibration-env.py --check
