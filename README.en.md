@@ -2,28 +2,33 @@
 
 [简体中文](README.md) | English
 
-Stereo visual-inertial odometry based on the SG2002, running Linux and VIO on an Arm Cortex-A53.
+The TideSense family includes the stereo **TideSense** and the monocular **TideSense Nano**. Both run Linux and visual-inertial odometry (VIO) on board.
 This repository provides the board SDK, sensor drivers, calibration, recording, and VIO tools.
 
 ## Hardware
 
-![TideSense stereo visual-inertial odometry hardware](assets/tidesense-hardware.png)
+| Component | TideSense (stereo) | TideSense Nano (monocular) |
+| --- | --- | --- |
+| Board | ![TideSense stereo board](assets/tidesense-hardware.png) | ![TideSense Nano monocular board](assets/tidesense-nano-hardware.png) |
+| SoC | SG2002, Arm Cortex-A53 | Hi3516CV610, Arm Cortex-A7 |
+| Cameras | Two OV9281 global shutter cameras with a 50 mm nominal baseline | One OV9281 global shutter camera with 1280×800 and 640×400 modes |
+| IMU | SPI2 auto-detects SC7U22 (200 Hz) or LSM6DSO (208 Hz), with INT1 interrupt timestamps | LSM6DSO (208 Hz) on SPI1 |
+| Hardware sync | One stereo FSIN trigger every 10 IMU interrupts, nominally 20 Hz or 20.8 Hz | One FSIN trigger every 10 gyroscope interrupts, nominally 20.8 Hz |
+| Storage | Boots from SD without SPI NOR/NAND | Boots from SPI NOR and stores recordings and OpenVINS on the SD card |
+| USB RNDIS | `192.168.123.99` | `192.168.123.98` |
+| Open hardware | [TideSense design](https://oshwhub.com/brics-hospital-drone-team/project_hpetjiuj) (CC BY-NC-SA 4.0) | [TideSense Nano design](https://oshwhub.com/brics-hospital-drone-team/project_cqhtaoym) (CC BY-NC-SA 4.0) |
 
-| Component | Configuration |
-| --- | --- |
-| SoC | SG2002, Arm Cortex-A53 |
-| Stereo cameras | OV9281 global shutter, 50 mm nominal baseline |
-| Left / right camera | 7-bit I²C addresses 0x10 / 0x60, 2 / 1 MIPI lanes; right camera mounted upside down (180°) |
-| IMU | SPI2 auto-detects SC7U22 (200 Hz) or LSM6DSO (208 Hz), with INT1 interrupt timestamps |
-| Synchronization | One stereo FSIN trigger every 10 IMU interrupts, nominally 20 Hz or 20.8 Hz |
-| Storage | SD-only boot; no SPI NOR/NAND required |
-| Connectivity | USB RNDIS, device address 192.168.123.99 |
-
+On the stereo board, the left camera uses 7-bit I²C address `0x10` and two MIPI lanes. The right camera uses `0x60` and one MIPI lane and is mounted upside down (180°).
 See [pin.md](pin.md) for pin assignments and [docs/](docs/) for manuals.
-The hardware design is available under CC BY-NC-SA 4.0:
-https://oshwhub.com/brics-hospital-drone-team/project_hpetjiuj
 
 ## Features and documentation
+
+### TideSense Nano (monocular)
+
+Select **TideSense Nano** in [TideConfigurator](https://github.com/HumpbackLab/tide_configurator/blob/master/README.en.md#tidesense-nano) to preview images, record synchronized images and IMU data, calibrate the camera and IMU together, and deploy and run OpenVINS.
+Use the native 640×400 mode for both calibration and live OpenVINS. See [tide_cam](tide_cam/README.md#构建-cv610) for camera modes and hardware synchronization.
+
+### TideSense (stereo)
 
 | Feature | Documentation |
 | --- | --- |
@@ -42,6 +47,12 @@ Enable ROS 2 communication as needed; VIO can run independently.
 The bundled calibration comes from the test board. Recalibrate when using different hardware.
 
 ## Build
+
+### TideSense Nano (monocular, Hi3516CV610)
+
+Follow the [Nano build guide](scripts/nano/README.md) to generate the SPI NOR firmware and OpenVINS package in `install/nano/`.
+
+### TideSense (stereo, SG2002)
 
 Clone the repository on the host, enter its root, and run `./setup.sh` to enter
 the development container:
@@ -77,8 +88,8 @@ The build returns a failure status if compilation or SD card image generation fa
 
 ## Update component repositories
 
-The following updates the current branch of each repository in the manifest, without updating
-the main repository. The loop stops if any update fails:
+The following commands update the current branch of each repository in the [stereo manifest](scripts/subtree.xml).
+They leave the main repository and the repositories in the [Nano manifest](scripts/nano.xml) unchanged. The loop stops if any update fails.
 
 ```bash
 while IFS= read -r repo; do
