@@ -20,7 +20,7 @@ size_t ts_metadata(uint8_t *out, const struct ts_frame *f, const struct ts_imu *
  flags |= TS_FLAG_VI_MONOTONIC;
  if (f->fsin_ns) flags |= TS_FLAG_FSIN_MONOTONIC;
  if (drops) flags |= TS_FLAG_OVERFLOW;
- if (f->pair_drops) flags |= TS_FLAG_PAIR_DROP;
+ /* The output layer flags changes in the cumulative pair-drop count. */
  for (size_t i = 0; i < n; ++i) if (samples[i].flags) flags |= TS_FLAG_IMU_GAP;
  le(out + 14, flags, 2);
  le(out + 16, f->seq, 8); le(out + 24, f->left_ns, 8); le(out + 32, f->right_ns, 8);

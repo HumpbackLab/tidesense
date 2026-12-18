@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
    samples[i].axis[3] = -1234; samples[i].axis[4] = 42; samples[i].axis[5] = 0;
   }
   unsigned flags = frame == 1 ? TS_FLAG_DISCONTINUITY : 0;
-  if (argc > 3 && !strcmp(argv[3], "events50")) flags |= TS_FLAG_EVENT_IMAGE;
+  if (argc > 3 && (!strcmp(argv[3], "events50") || !strcmp(argv[3], "events210"))) flags |= TS_FLAG_EVENT_IMAGE;
   size_t n = ts_metadata(meta, f, imu, samples, 10, 0, 0, flags);
   assert(n == (sensor_sync ? TS_SYNC_META_HEADER : TS_META_HEADER) + 10 * TS_SAMPLE_SIZE);
   assert(!ts_metadata(meta, f, imu, samples, TS_BATCH_MAX + 1, 0, 0, 0));
@@ -42,14 +42,20 @@ int main(int argc, char **argv) {
   assert(size == 4 + n + 4);
   assert(fwrite(jpeg, 1, size, stdout) == size);
  }
+ /* A nonzero cumulative counter alone must not flag every subsequent frame. */
+ f->pair_drops = 1;
+ assert(ts_metadata(meta, f, imu, samples, 0, 0, 0, 0));
+ assert(!(meta[14] & TS_FLAG_PAIR_DROP));
+ assert(ts_metadata(meta, f, imu, samples, 0, 0, 0, TS_FLAG_PAIR_DROP));
+ assert(meta[14] & TS_FLAG_PAIR_DROP);
  /* A failed output must not consume IMU; successful output retires only its batch. */
  imu->count = 3;
  for (unsigned i = 0; i < 3; ++i) { imu->ring[i].seq = i + 1; imu->ring[i].ns = 100 + i; }
  uint64_t drops;
- assert(ts_imu_peek(imu, 101, samples, 10, &drops) == 2 && imu->count == 3);
- assert(ts_imu_peek(imu, 101, samples, 10, &drops) == 2 && samples[0].seq == 1);
+ assert(ts_imu_window(imu, 0, 101, samples, 10, &drops) == 2 && imu->count == 3);
+ assert(ts_imu_window(imu, 0, 101, samples, 10, &drops) == 2 && samples[0].seq == 1);
  ts_imu_commit(imu, 2); assert(imu->count == 1 && imu->ring[imu->head].seq == 3);
- assert(ts_imu_peek(imu, 1000, samples, 1, &drops) == 1 && samples[0].seq == 3);
+ assert(ts_imu_window(imu, 0, 1000, samples, 1, &drops) == 1 && samples[0].seq == 3);
  /* Producer overflow between peek and commit cannot retire newly arrived samples. */
  imu->ring[imu->head].seq = 20;
  ts_imu_commit(imu, 3); assert(imu->count == 1);
