@@ -51,6 +51,37 @@ SCHUR_MICRO_ROS=1 SCHUR_MICRO_ROS_AGENT=192.168.123.2 \
 
 `/tidesense/pose` 是 `geometry_msgs/msg/PoseStamped`，表示 IMU/body 到 odom 的位姿；`/tidesense/tracking` 是 `std_msgs/msg/Bool`。两个话题使用 best effort QoS。`SCHUR_PREDICTION=0` 时视觉校正约 20 Hz；设置为 `1` 可按 IMU 采样率发布预测位姿。通信和时间戳语义见 [MICRO-ROS.md](MICRO-ROS.md)。
 
+## 通过 UART1 向 PX4 发送 VIO
+
+仅实时 `--vio` 模式读取 `/mnt/data/tide-configurator/mavlink.yaml`。默认文件不存在或 `enabled: false` 时不打开串口。配置与标定文件分开保存，重启 VIO 后生效。可用 `SCHUR_MAVLINK_CONFIG` 指定其他文件。显式指定的文件若不存在、配置无效或串口无法打开，启动会报错。
+
+在板端从安装包复制 [mavlink.yaml.example](mavlink.yaml.example) 到上述路径，填写安装角度后启用。例如，左目朝前、图像正立且图像右方对应机体右方时使用以下设置。
+
+```yaml
+enabled: true
+device: /dev/ttyS1
+baud: 115200
+system_id: 1
+mount_rpy_deg: [0, 0, 0]
+```
+
+- U10 的 UART1 TX 接飞控所选 MAVLink 串口的 RX，两板共地，接线前确认电平兼容。UART0 用于系统控制台。串口为 8N1，无流控，波特率可选 115200、230400、460800、921600。PX4 端需使用相同波特率，启用 MAVLink 2。`system_id` 与飞控一致，组件 ID 固定为 197。
+- `mount_rpy_deg` 为必填项。将标定时左目图像对应的相机前、右、下坐标系旋转到机体前、右、下坐标系，按 [roll, pitch, yaw] 填角度，旋转矩阵为 Rz(yaw) Ry(pitch) Rx(roll)。相机朝下且图像上方朝机头时填 `[0, -90, 0]`。程序使用左目标定的 `T_B_C` 计算 IMU 与机体的旋转。位置和速度参考点为 TideSense IMU，飞控端按实际安装位置设置外部视觉传感器偏移。
+- 发送 [MAVLink 2 ODOMETRY](https://mavlink.io/en/messages/common.html#ODOMETRY)。局部坐标系为 `LOCAL_FRD`，原点沿用 VIO 原点，X 轴沿首个有效机头方向的水平投影，Z 轴向下。四元数按 wxyz 表示机体到局部的旋转，速度用 `BODY_FRD` 表示。时间戳为采样时的板端单调时钟微秒，单向发送，不做双向时间同步。角速度和协方差未知，填 NaN，质量值为 0（未知）。
+- ROS 和 MAVLink 共享 `SCHUR_PREDICTION`。设为 `0` 时不启动预测线程，两路都只发送视觉校正位姿（约 20 或 20.8 Hz），MAVLink 的 `vx`、`vy`、`vz` 均填 NaN。设为 `1` 时两路都使用 IMU 预测，MAVLink 同时发送预测速度，默认按 IMU 原始频率输出。单独设置 `SCHUR_ROS=0` 不影响串口。
+- 开启预测后可用 `SCHUR_PREDICTION_HZ` 设置两路共同的目标输出频率，取值为 1 到 IMU 采样率之间的整数。按样本时间戳选帧，跟踪丢失和恢复立即通知输出端。预测器内部采样、`SCHUR_PREDICTION_CSV` 和视觉校正 CSV 均不受限频影响。关闭预测时忽略该设置。
+- 例如 `SCHUR_PREDICTION=1 SCHUR_PREDICTION_HZ=40 SCHUR_HEALTH_GATE=1 ./run.sh --vio schurvins.yaml auto /mnt/data/poses.csv 0`。每条串口消息约 244 字节，115200 波特率下建议设置 40 Hz，200 或 208 Hz 全速输出可选 921600。串口拥塞时丢帧，ROS 不等待串口。
+- 两路共用原有跟踪判断。设置 `SCHUR_HEALTH_GATE=1` 可排除跟踪质量不足的帧。预测沿用原有的 500 ms 视觉校正超时。失去跟踪时暂停发送位姿，MAVLink 恢复时递增 `reset_counter`。
+- 按 [PX4 外部视觉接入说明](https://docs.px4.io/main/en/ros/external_position_estimation) 配置接收端。先在拆桨台架上用 PX4 控制台 `listener vehicle_visual_odometry 5` 检查数据。沿初始机头方向前移、向右移、向下移时，应分别看到 X、Y、Z 增大。核对姿态、延迟和跟踪丢失后的恢复行为，再单独验证 EKF2 融合。
+
+在 SDK 根目录可用 QEMU 和安装了 `pymavlink` 的 Python 验证串口协议。先完成上面的默认构建，再运行以下命令。
+
+```sh
+core=install/schurvins-gcc11-static/core-native-dds
+cmake --build "$core" --target schurvins_mavlink_test
+python3 scripts/schurvins/tests/mavlink_output_test.py qemu-aarch64 "$core/schurvins_mavlink_test"
+```
+
 ## 录制与回放
 
 要保存实时 VIO 消费的输入，可在 `--vio` 命令末尾加 `--record NEW_DIR`。录制目录必须尚未存在；正常结束后可运行：

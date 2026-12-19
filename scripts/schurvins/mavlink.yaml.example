@@ -1,0 +1,8 @@
+# Copy to /mnt/data/tide-configurator/mavlink.yaml. Read on each --vio start.
+enabled: false
+device: /dev/ttyS1
+baud: 115200
+system_id: 1
+# Required when enabled. Rotation from cam0 FRD to vehicle FRD, degrees.
+# Forward, upright: [0, 0, 0]. Down, image top toward nose: [0, -90, 0].
+# mount_rpy_deg: [0, 0, 0]

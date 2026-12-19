@@ -52,6 +52,7 @@ fetch_git() {
 verify() { printf '%s  %s\n' "$1" "$2" | sha256sum -c -; }
 fetch_git https://github.com/HumpbackLab/SchurVINS.git "$sdk/SchurVINS" "$SCHUR_REV" allow-local-commits
 fetch_git https://github.com/ethz-asl/minkindr.git "$deps/minkindr" "$MINKINDR_REV"
+fetch_git https://github.com/mavlink/c_library_v2.git "$deps/mavlink" "$MAVLINK_REV"
 fetch_git https://github.com/uzh-rpg/fast_neon.git "$deps/fast_neon" "$FAST_REV"
 fetch_git https://github.com/jbeder/yaml-cpp.git "$deps/yaml-cpp" "$YAML_REV"
 # The pinned TideSense revision already contains the native build, NEON and
@@ -135,6 +136,7 @@ rm -f "$out/bin/schurvins_camera" "$out/bin/fsin.sh"
 cp "$here/prepare-imu.sh" "$out/bin/"
 cp "$here/tidesense-imu-intrinsics.yaml" "$out/"
 cp "$here/tidesense.yaml" "$out/schurvins.yaml"
+cp "$here/mavlink.yaml.example" "$out/"
 rm -f "$out/tidesense-gyro-matrix.yaml"
 cp "$here/tests/board-imu.sh" "$out/bin/test-imu-board.sh"
 "${cross}readelf" -lW "$out/bin/schurvins_stereo" > "$work/elf-program-headers.txt"
