@@ -142,6 +142,18 @@ int ts_uvc_run(struct ts_source *src, const char *device, const char *ready, uns
  if (!o) return -1;
  o->frame = malloc(sizeof(*o->frame)); o->discontinuity = 1;
  if (!o->frame) goto done;
+ /* On Linux the host can send GET_DEF as soon as the UDC binds.
+  * Finish camera startup before advertising USB, then subscribe immediately
+  * when run.sh supplies the newly created gadget video node. */
+ const char *prepared = getenv("TIDESENSE_UVC_PREPARED");
+ if (prepared && *prepared) {
+  if (ready_file(prepared)) goto done;
+  for (unsigned i = 0; access(device, F_OK); ++i) {
+   if (errno != ENOENT || ts_stopped) goto done;
+   if (i >= 5000) { errno = ETIMEDOUT; goto done; }
+   usleep(1000);
+  }
+ }
  fd = open(device, O_RDWR | O_NONBLOCK | O_CLOEXEC);
  if (fd < 0) { perror(device); goto done; }
  struct v4l2_capability cap = {0};

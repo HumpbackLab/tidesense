@@ -93,6 +93,18 @@ start_producer() {
  nohup "$base/bin/tidesense_uvc" "$@" </dev/null >>"$log" 2>&1 &
  producer=$!
  echo "$producer" > "$state/pid"
+ if [ -n "${TIDESENSE_UVC_PREPARED:-}" ]; then
+  producer_wait=0
+  while [ ! -f "$TIDESENSE_UVC_PREPARED" ]; do
+   kill -0 "$producer" 2>/dev/null || return 1
+   producer_wait=$((producer_wait+1)); [ "$producer_wait" -lt 15 ] || return 1
+   sleep 1
+  done
+  return 0
+ fi
+ wait_producer
+}
+wait_producer() {
  producer_wait=0
  while [ ! -f "$state/ready" ] || { [ "$wait_phase" = 1 ] && [ ! -f "$state/phase-ready" ]; }; do
   kill -0 "$producer" 2>/dev/null || return 1
@@ -189,6 +201,9 @@ EOF
  # Only streaming negotiation is implemented; advertise no camera/ISP controls.
  echo 0 > "$func/control/terminal/camera/default/bmControls"
  echo 0 > "$func/control/processing/default/bmControls"
+ # Do not let early UVC class requests race sensor and encoder startup.
+ export TIDESENSE_UVC_PREPARED="$state/camera-ready"
+ start_producer "$mode" "$sensor_sync" "$state/video" "$maxpacket" "$@" || fail "camera startup failed; see $log"
  touch "$state/switched"
  if [ -n "$(cat "$gadget/UDC")" ]; then echo '' > "$gadget/UDC"; fi
  # Keep the existing RNDIS identity/driver and its host network configuration.
@@ -199,14 +214,15 @@ EOF
  echo 5162001 > "$gadget/functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id"
  ln -s "$func" "$config/uvc.tidesense"
  cat "$state/UDC" > "$gadget/UDC"
- ifconfig usb0 192.168.123.99 netmask 255.255.255.0 up
  video=
  for d in /sys/class/video4linux/video*; do
   [ -f "$d/function_name" ] || continue
   if [ "$(cat "$d/function_name")" = uvc.tidesense ]; then video=/dev/${d##*/}; fi
  done
  [ -n "$video" ] || fail "UVC output node missing"
- start_producer "$mode" "$sensor_sync" "$video" "$maxpacket" "$@" || fail "capture startup failed; see $log"
+ ln -s "$video" "$state/video"
+ ifconfig usb0 192.168.123.99 netmask 255.255.255.0 up
+ wait_producer || fail "capture startup failed; see $log"
  echo "UVC $mode + RNDIS ready: $video, SSH 192.168.123.99; log $log"
  trap - EXIT
 }
@@ -392,7 +408,12 @@ case "${1:-status}" in
     rm -f /run/tidesense-uvc-deferred
     if "$base/run.sh" boot "${2:-}" >>"$log" 2>&1; then exit 0; fi
     # Always restore SSH if camera initialization or phase fallback fails.
-    if [ -z "$(cat "$gadget/UDC")" ]; then /etc/run_usb.sh start; fi
+    if [ -z "$(cat "$gadget/UDC")" ]; then
+     # The SDK start command creates this link itself. An early camera
+     # failure can leave the prelinked RNDIS function unbound.
+     if [ -L "$config/rndis.usb0" ]; then rm "$config/rndis.usb0"; fi
+     /etc/run_usb.sh start
+    fi
     ifconfig usb0 192.168.123.99 netmask 255.255.255.0 up
     fail "boot capture failed; RNDIS restored; see $log"
    fi
