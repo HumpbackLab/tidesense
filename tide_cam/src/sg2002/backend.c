@@ -306,12 +306,14 @@ static int release_native(tide_cam_backend *b, int pipe, char *error)
 
 static int pwm_fsin(const char *action, unsigned fps)
 {
+    const char *helper = getenv("TIDESENSE_PWM_HELPER");
+    if (!helper || helper[0] != '/') helper = "/mnt/data/tidesense-uvc/fsin_pwm.sh";
     char rate[8];
     snprintf(rate, sizeof(rate), "%u", fps);
     pid_t child = fork();
     if (child < 0) return -1;
     if (!child) {
-        execl("/mnt/data/tidesense-uvc/fsin_pwm.sh", "fsin_pwm.sh", action, rate, (char *)NULL);
+        execl(helper, "fsin_pwm.sh", action, rate, (char *)NULL);
         _exit(127);
     }
     int status;

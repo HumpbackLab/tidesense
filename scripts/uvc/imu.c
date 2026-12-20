@@ -139,11 +139,12 @@ void ts_imu_close(struct ts_imu *imu) {
   (unsigned long long)imu->seq, (unsigned long long)imu->gap_events, (unsigned long long)imu->drops);
  pthread_mutex_destroy(&imu->lock);
 }
-size_t ts_imu_peek(struct ts_imu *imu, uint64_t cutoff, struct ts_sample *out,
+size_t ts_imu_window(struct ts_imu *imu, uint64_t since, uint64_t cutoff, struct ts_sample *out,
                   size_t capacity, uint64_t *drops) {
  size_t n = 0; pthread_mutex_lock(&imu->lock);
- while (n < imu->count && n < capacity) {
-  struct ts_sample s = imu->ring[(imu->head + n) % TS_RING_SIZE];
+ for (size_t i = 0; i < imu->count && n < capacity; ++i) {
+  struct ts_sample s = imu->ring[(imu->head + i) % TS_RING_SIZE];
+  if (s.ns < since) continue;
   if (s.ns > cutoff) break;
   out[n++] = s;
  }

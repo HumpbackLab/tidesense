@@ -38,14 +38,18 @@ static int source_ok(struct ts_source *src) {
 }
 static size_t prepare(struct output *o, struct ts_source *src, uint8_t *dst, size_t capacity) {
  pthread_mutex_lock(&src->lock);
- int fresh = src->latest.seq > o->last_frame;
- if (fresh) memcpy(o->frame, &src->latest, offsetof(struct ts_frame, jpeg) + src->latest.size);
+ const struct ts_frame *next = ts_next_frame(src, o->discontinuity ? 0 : o->last_frame);
+ int fresh = next->seq > o->last_frame;
+ if (fresh) memcpy(o->frame, next, offsetof(struct ts_frame, jpeg) + next->size);
  pthread_mutex_unlock(&src->lock);
  if (!fresh) return 0;
  uint64_t cutoff = o->frame->fsin_ns;
  if (!cutoff) cutoff = o->frame->left_ns > o->frame->right_ns ? o->frame->left_ns : o->frame->right_ns;
  uint64_t drops;
- size_t n = ts_imu_peek(&src->imu, cutoff, o->samples, TS_BATCH_MAX, &drops);
+ /* Start a new high-rate stream with only the preceding 10 ms of IMU.
+  * Even on a failed QBUF the ring remains intact until accepted(). */
+ uint64_t since = src->history && o->discontinuity && cutoff > 10000000 ? cutoff - 10000000 : 0;
+ size_t n = ts_imu_window(&src->imu, since, cutoff, o->samples, TS_BATCH_MAX, &drops);
  uint64_t skipped = o->skipped;
  if (o->last_frame) skipped += o->frame->seq - o->last_frame - 1;
  unsigned flags = o->discontinuity ? TS_FLAG_DISCONTINUITY : 0;
@@ -192,7 +196,8 @@ int ts_uvc_run(struct ts_source *src, const char *device, const char *ready, uns
   /* POLLOUT is level-triggered even with no completed buffer on some gadget
    * versions. Poll events only, then nonblocking DQBUF; no busy loop. */
   struct pollfd p = {fd, POLLPRI, 0};
-  int polled = poll(&p, 1, streaming ? 2 : 100);
+  int wait_ms = src->events && mode->fps == 210 ? 1 : 2;
+  int polled = poll(&p, 1, streaming ? wait_ms : 100);
   if (polled < 0 && errno != EINTR) goto done;
   if (p.revents & (POLLHUP | POLLNVAL)) goto done;
   if (p.revents & POLLPRI) {

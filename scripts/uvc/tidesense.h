@@ -74,6 +74,8 @@ struct ts_imu {
 struct ts_source {
  pthread_mutex_t lock;
  struct ts_frame latest;
+ struct ts_frame *history;
+ unsigned newest;
  struct ts_imu imu;
  pthread_t thread;
  int thread_started;
@@ -87,13 +89,27 @@ struct ts_source {
  int events, rotate_event_left;
  const struct ts_mode *mode;
 };
+/* At 210 fps retain two extra frames for short USB scheduling stalls.
+ * Caller holds the source lock. Reopens always start at the live edge. */
+#define TS_HISTORY 3U
+static inline struct ts_frame *ts_next_frame(struct ts_source *src, uint64_t after) {
+ if (!src->history) return &src->latest;
+ struct ts_frame *next = &src->history[src->newest];
+ if (after) {
+  for (unsigned i = 0; i < TS_HISTORY; ++i) {
+   struct ts_frame *f = &src->history[i];
+   if (f->seq > after && f->seq < next->seq) next = f;
+  }
+ }
+ return next;
+}
 extern volatile sig_atomic_t ts_stopped;
 uint64_t ts_now(void);
 int ts_setting(const struct ts_imu *, const char *, const char *);
 int ts_imu_open(struct ts_imu *);
 void ts_imu_close(struct ts_imu *);
 /* Peek is transactional: retire samples only after the output was accepted. */
-size_t ts_imu_peek(struct ts_imu *, uint64_t, struct ts_sample *, size_t, uint64_t *);
+size_t ts_imu_window(struct ts_imu *, uint64_t, uint64_t, struct ts_sample *, size_t, uint64_t *);
 void ts_imu_commit(struct ts_imu *, uint64_t);
 size_t ts_metadata(uint8_t *, const struct ts_frame *, const struct ts_imu *,
                    const struct ts_sample *, size_t, uint64_t, uint64_t, unsigned);

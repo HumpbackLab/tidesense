@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 import decode
+import events210
 
 HERE = Path(__file__).resolve().parent
 
@@ -68,12 +69,26 @@ class ProtocolTests(unittest.TestCase):
                 self.assertTrue(meta["flags"] & 32)
                 self.assertEqual(len(meta["imu"]), 10)
 
+    def test_high_rate_diagnostics(self):
+        raw = subprocess.check_output([str(self.executable), "210", "491400", "events210"])
+        frames = list(decode.iter_jpegs(io.BytesIO(raw)))
+        report = events210.inspect(io.BytesIO(frames[0] + frames[2]))
+        self.assertEqual(report["missing_sequences"], 1)
+        self.assertEqual(report["last_exposure_us"], 491.4)
+        with self.assertRaises(ValueError):
+            events210.inspect(io.BytesIO(frames[0] * 2))
+        with self.assertRaises(ValueError):
+            events210.inspect(io.BytesIO(self.stream))
+
     def test_event_image_flag_and_filter(self):
-        for args, expected in [([], False), (["events50"], True)]:
-            stream = subprocess.check_output([str(self.executable), "50", "0", *args])
+        for fps, exposure, args in [(50, 0, []), (50, 0, ["events50"]),
+                                    (210, 491400, []), (210, 491400, ["events210"])]:
+            expected = bool(args)
+            stream = subprocess.check_output([str(self.executable), str(fps), str(exposure), *args])
             meta = decode.metadata(next(decode.iter_jpegs(io.BytesIO(stream))))
             self.assertEqual(meta["event_image"], expected)
-            self.assertEqual(meta["exposure_ns"], 0)
+            self.assertEqual(meta["exposure_ns"], exposure)
+            self.assertEqual(meta["camera_hz"], fps)
         binary = self.root / "event-test"
         subprocess.run(["cc", "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
                         str(HERE / "test_event_preview.c"), "-o", str(binary)], check=True)
