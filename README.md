@@ -18,7 +18,7 @@ TideSense 系列视觉惯性里程计（VIO）有双目版 **TideSense** 和单�
 | USB RNDIS | `192.168.123.99` | `192.168.123.98` |
 | 开源硬件 | [TideSense 硬件设计](https://oshwhub.com/brics-hospital-drone-team/project_hpetjiuj)（CC BY-NC-SA 4.0） | [TideSense Nano 硬件设计](https://oshwhub.com/brics-hospital-drone-team/project_cqhtaoym) (CC BY-NC-SA 4.0) |
 
-双目版左右相机的 I²C 7 位地址分别为 `0x10` 和 `0x60`，MIPI 分别使用 2 条和 1 条数据通道，右相机倒装 180°。引脚见 [pin.md](pin.md)，手册见 [docs/](docs/)。
+双目版左右相机的 I²C 7 位地址分别为 `0x10` 和 `0x60`，MIPI 分别使用 2 条和 1 条数据通道，右相机倒装 180°。引脚见 [pin.md](pin.md)，手册见 [文档仓库](https://github.com/HumpbackLab/tidesense_docs)。
 
 ## 功能与文档
 
@@ -39,7 +39,7 @@ TideSense 系列视觉惯性里程计（VIO）有双目版 **TideSense** 和单�
 | 双目模拟事件预览，50 fps，自动曝光与灯光锁相 | [事件相机档](scripts/uvc/README.md#双目模拟事件预览) |
 | 毫米深度与 CameraInfo | [深度](scripts/depth/README.md) |
 | 共享帧 VIO 与 TPU 深度 | [联合模式](scripts/vio-depth/README.md) |
-| 网页预览与设置 | [TideConfigurator](tide_configurator/README.md) |
+| 网页预览与设置 | [TideConfigurator](https://github.com/HumpbackLab/tide_configurator) |
 | 性能采样与硬件卸载实验 | [perf](scripts/perf/README.md)、[对比工具](scripts/vio-compare/README.md) |
 
 ROS 2 通信按需启用，VIO 可独立运行。随包标定来自测试板，更换硬件后需重新标定。
@@ -70,7 +70,7 @@ clean_all
 build_all
 ```
 
-克隆脚本会初始化主库及子库的 submodule，包括独立 GPLv3 项目 `tide_configurator/`。
+克隆脚本按清单下载各仓库，并初始化它们的子模块。
 构建使用已加载的 ROS 2，或通过 `TIDESENSE_ROS_SETUP` 指定 `setup.bash`；首次下载锁定依赖。
 默认预装 SchurVINS、dataset、UVC、depth、vio-depth 和 perf，micro-ROS 运行时默认关闭。
 
@@ -81,18 +81,27 @@ build_all
 
 ## 更新子库
 
-以下命令仅更新[双目版清单](scripts/subtree.xml)内各子库的当前分支，不更新主库或 [Nano 清单](scripts/nano.xml)中的仓库。任一子库更新失败即停止循环。
+[双目版清单](scripts/subtree.xml)和 [Nano 清单](scripts/nano.xml) 都从 `master` 拉取独立的 `tide_configurator/`（GPLv3）和 `docs/`。这两个仓库更新后无需提交主库。只更新它们时，在主库根目录执行以下命令。
+
+```sh
+git -C tide_configurator pull --ff-only
+git -C docs pull --ff-only
+```
+
+从旧版升级时，克隆脚本会保留已有目录。如果旧子模块处于分离 HEAD 状态，请先保存本地改动，在对应目录运行 `git switch master`。
+
+以下命令更新所选清单中各仓库的当前分支。更新 Nano 时将 `manifest` 设为 `scripts/nano.xml`。
 
 ```bash
+manifest=scripts/subtree.xml
 while IFS= read -r repo; do
   printf '\n更新 %s\n' "$repo"
-  git -C "$repo" pull || break
-done < <(python3 - <<'PYCODE'
+  test -e "$repo/.git" && git -C "$repo" pull --ff-only || break
+done < <(python3 - "$manifest" <<'PYCODE'
+import sys
 import xml.etree.ElementTree as ET
-for project in ET.parse("scripts/subtree.xml").getroot().findall("project"):
+for project in ET.parse(sys.argv[1]).getroot().findall("project"):
     print(project.get("path") or project.attrib["name"])
 PYCODE
 )
-git submodule sync --recursive
-git submodule update --init --recursive --checkout
 ```

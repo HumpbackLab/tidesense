@@ -29,4 +29,6 @@
     <project name="tdl_sdk" path="tdl_sdk" revision="master"/>
     <project name="ive"/>
     <project name="SchurVINS" revision="master" remote_url="https://github.com/HumpbackLab/"/>
+    <project name="tide_configurator" revision="master" remote_url="https://github.com/HumpbackLab/" update="ff-only"/>
+    <project name="tidesense_docs" path="docs" revision="master" remote_url="https://github.com/HumpbackLab/" update="ff-only"/>
 </manifest>
