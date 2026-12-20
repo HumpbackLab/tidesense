@@ -5,6 +5,11 @@ kalibr_image=${KALIBR_IMAGE:-localhost/tidesense-calibration:noetic}
 bundled_image=localhost/tidesense-calibration-bundled:noetic
 dev_base=${TIDESENSE_DEV_BASE_IMAGE:-localhost/tidesense-dev-tools:ubuntu24.04}
 
+# Image builds can run before either board's SDK has been downloaded.
+if [[ ! -e "$sdk/tide_configurator/calibration/environment/build.sh" ]]; then
+  git clone --branch master https://github.com/HumpbackLab/tide_configurator.git "$sdk/tide_configurator"
+fi
+
 # The optional base is an already compiled, unmodified Kalibr image. The existing
 # builder verifies its pinned source before applying the TideSense IMU policy.
 if [[ -n ${TIDESENSE_KALIBR_BASE_IMAGE:-} ]]; then

@@ -21,7 +21,7 @@ TIDESENSE_DEV_IMAGE=localhost/tidesense-dev:ubuntu24.04 \
 
 ## 主机环境
 
-验证环境为 Ubuntu 22.04 x86_64，使用系统的 ARM hard-float 交叉编译器和 ROS 2 Humble 的主机 IDL 工具。多版本 ROS 共存时，设置 `TIDESENSE_ROS_SETUP` 指向所需的 `setup.bash`。首次构建需要联网并能读取 [nano.xml](../nano.xml) 中的两个仓库及其子模块。可通过 `PIP_INDEX_URL` 选择 Python 软件源。
+验证环境为 Ubuntu 22.04 x86_64，使用系统的 ARM hard-float 交叉编译器和 ROS 2 Humble 的主机 IDL 工具。多版本 ROS 共存时，设置 `TIDESENSE_ROS_SETUP` 指向所需的 `setup.bash`。首次构建需要联网并能读取 [nano.xml](../nano.xml) 中的仓库及其子模块。Nano 与双目版共用 `tide_configurator/` 和 `docs/`。可通过 `PIP_INDEX_URL` 选择 Python 软件源。
 
 除 ROS 2 之外，建议安装以下软件包。QEMU、主机 OpenCV 和 yaml-cpp 用于验证。
 

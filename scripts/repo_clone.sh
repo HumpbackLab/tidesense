@@ -79,6 +79,7 @@ done
 # 设置全局变量
 if [[ -n "$xml_file" ]]; then
     REMOTE_NAME=$(grep -o '<remote.*/>' ${xml_file} | sed 's/.*name="\([^"]*\)".*/\1/')
+    REMOTE_NAME=${REMOTE_NAME:-origin}
     DEFAULT_REVISION=$(grep -o '<default.*/>' ${xml_file} | sed 's/.*revision="\([^"]*\)".*/\1/')
 fi
 PARAMETERS="--single-branch --depth 2000"
@@ -116,13 +117,9 @@ function git_clone {
             remote_url=$REMOTE_URL
         fi
 
-        # 判断是否已经下载了repo
-        if [[ -d $PWD/$path ]]; then
-            if [[ ! -e "$PWD/$path/.git" ]]; then
-                echo -e "${RED}ERROR: $PWD/$path exists but is not a repository checkout. Preserve its contents and restore $repo before retrying.${NC}" >&2
-                return 1
-            fi
-            echo -e "${YELLOW}Warning: target porject already exist!! $PWD/$path${NC}"
+        # git clone 接受旧子模块留下的空目录，并拒绝覆盖非空目录。
+        if [[ -e "$PWD/$path/.git" ]]; then
+            echo -e "${YELLOW}Skipping existing checkout: $PWD/$path${NC}"
             continue
         fi
 
@@ -183,8 +180,20 @@ function git_pull {
             path=$repo
         fi
 
-        if [[ ! -d $PWD/$path ]]; then
-            echo -e "${RED}ERROR: target porject not exist!! $PWD/$path${NC}"
+        if [[ ! -e "$PWD/$path/.git" ]]; then
+            echo -e "${RED}ERROR: Missing repository checkout: $PWD/$path${NC}" >&2
+            continue
+        fi
+
+        # 保留共享仓库的本地提交、配置、标定数据和虚拟环境。
+        if [[ $line == *'update="ff-only"'* ]]; then
+            local branch
+            branch=$(git -C "$path" rev-parse --abbrev-ref HEAD) || return 1
+            if [[ "$branch" != "$revision" && "$branch" != HEAD ]]; then
+                echo "ERROR: $path is on $branch. Switch to $revision before updating." >&2
+                return 1
+            fi
+            GIT_LFS_SKIP_SMUDGE=1 git -C "$path" pull --no-rebase --ff-only "$REMOTE_NAME" "$revision" || return 1
             continue
         fi
 
@@ -327,7 +336,7 @@ function main {
     if [ $DOWNLOAD -eq 1 ]; then
         git_clone || exit 1
     else
-        git_pull
+        git_pull || exit 1
     fi
 
     # 复现git_version.txt中的所有仓库

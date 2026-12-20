@@ -21,8 +21,6 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           df -h /
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - name: Install container tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends podman catatonit
       - name: Log in to GHCR

@@ -19,7 +19,7 @@ This repository provides the board SDK, sensor drivers, calibration, recording, 
 | Open hardware | [TideSense design](https://oshwhub.com/brics-hospital-drone-team/project_hpetjiuj) (CC BY-NC-SA 4.0) | [TideSense Nano design](https://oshwhub.com/brics-hospital-drone-team/project_cqhtaoym) (CC BY-NC-SA 4.0) |
 
 On the stereo board, the left camera uses 7-bit I²C address `0x10` and two MIPI lanes. The right camera uses `0x60` and one MIPI lane and is mounted upside down (180°).
-See [pin.md](pin.md) for pin assignments and [docs/](docs/) for manuals.
+See [pin.md](pin.md) for pin assignments and the [documentation repository](https://github.com/HumpbackLab/tidesense_docs) for manuals.
 
 ## Features and documentation
 
@@ -40,7 +40,7 @@ Use the native 640×400 mode for both calibration and live OpenVINS. See [tide_c
 | Simulated stereo event preview at 50 fps with auto exposure and light phase locking | [events50](scripts/uvc/README.md#双目模拟事件预览) |
 | Depth in millimeters and CameraInfo | [Depth](scripts/depth/README.md) |
 | VIO and TPU depth from shared frames | [Combined mode](scripts/vio-depth/README.md) |
-| Browser preview and settings | [TideConfigurator](tide_configurator/README.en.md) |
+| Browser preview and settings | [TideConfigurator](https://github.com/HumpbackLab/tide_configurator/blob/master/README.en.md) |
 | Performance profiling and hardware offload experiments | [perf](scripts/perf/README.md), [Comparison tools](scripts/vio-compare/README.md) |
 
 Enable ROS 2 communication as needed; VIO can run independently.
@@ -73,8 +73,7 @@ clean_all
 build_all
 ```
 
-The clone script initializes submodules in the main repository and component repositories,
-including `tide_configurator/`, a separate GPLv3 project.
+The clone script downloads the repositories in the manifest and initializes their submodules.
 The build uses the sourced ROS 2 environment, or the `setup.bash` specified by `TIDESENSE_ROS_SETUP`.
 Pinned dependencies are downloaded on the first build.
 SchurVINS, dataset, UVC, depth, vio-depth, and perf are preinstalled by default;
@@ -88,19 +87,27 @@ The build returns a failure status if compilation or SD card image generation fa
 
 ## Update component repositories
 
-The following commands update the current branch of each repository in the [stereo manifest](scripts/subtree.xml).
-They leave the main repository and the repositories in the [Nano manifest](scripts/nano.xml) unchanged. The loop stops if any update fails.
+The [stereo manifest](scripts/subtree.xml) and [Nano manifest](scripts/nano.xml) both clone the `master` branch of two independent repositories, `tide_configurator/` (GPLv3) and `docs/`. Updates to either repository require no commit in the SDK. To update just these two, run the following commands from the SDK root.
+
+```sh
+git -C tide_configurator pull --ff-only
+git -C docs pull --ff-only
+```
+
+When upgrading, the clone script keeps existing checkouts. If a former submodule has a detached HEAD, save any local changes and run `git switch master` in that directory first.
+
+The following commands update the current branch of each repository in the selected manifest. For Nano, set `manifest` to `scripts/nano.xml`.
 
 ```bash
+manifest=scripts/subtree.xml
 while IFS= read -r repo; do
   printf '\nUpdating %s\n' "$repo"
-  git -C "$repo" pull || break
-done < <(python3 - <<'PYCODE'
+  test -e "$repo/.git" && git -C "$repo" pull --ff-only || break
+done < <(python3 - "$manifest" <<'PYCODE'
+import sys
 import xml.etree.ElementTree as ET
-for project in ET.parse("scripts/subtree.xml").getroot().findall("project"):
+for project in ET.parse(sys.argv[1]).getroot().findall("project"):
     print(project.get("path") or project.attrib["name"])
 PYCODE
 )
-git submodule sync --recursive
-git submodule update --init --recursive --checkout
 ```

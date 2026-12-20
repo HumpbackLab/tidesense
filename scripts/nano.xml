@@ -2,4 +2,6 @@
 <manifest>
     <project name="openvins" revision="main" remote_url="https://github.com/HumpbackLab/"/>
     <project name="Hi3516CV610" revision="main" remote_url="https://github.com/HumpbackLab/"/>
+    <project name="tide_configurator" revision="master" remote_url="https://github.com/HumpbackLab/" update="ff-only"/>
+    <project name="tidesense_docs" path="docs" revision="master" remote_url="https://github.com/HumpbackLab/" update="ff-only"/>
 </manifest>
