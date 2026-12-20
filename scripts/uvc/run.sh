@@ -89,7 +89,14 @@ start_producer() {
   set -- "$@" --phase-ready-file "$state/phase-ready"
   wait_phase=1
  fi
- case "$producer_mode" in 480p180|400p210) TIDESENSE_SOC_PWM=1; export TIDESENSE_SOC_PWM ;; esac
+ if [ "$producer_mode" = events210 ]; then
+  set -- "$@" --quality "${EVENTS210_QUALITY:-30}" --exposure-us "${EVENTS210_EXPOSURE_US:-500}"
+ fi
+ case "$producer_mode" in
+  480p180|400p210|events210)
+   export TIDESENSE_SOC_PWM=1 TIDESENSE_PWM_HELPER="$base/fsin_pwm.sh"
+   ;;
+ esac
  nohup "$base/bin/tidesense_uvc" "$@" </dev/null >>"$log" 2>&1 &
  producer=$!
  echo "$producer" > "$state/pid"
@@ -100,8 +107,17 @@ start_producer() {
   sleep 1
  done
 }
+check_events210() {
+ [ -x "$base/fsin_pwm.sh" ] && [ -x "$base/bin/tidesense_uvc" ] || fail 'Incomplete events210 package'
+ quality=${EVENTS210_QUALITY:-30}
+ exposure=${EVENTS210_EXPOSURE_US:-500}
+ case "$quality:$exposure" in *[!0-9:]*|*:*:*) fail 'Use numeric JPEG quality and exposure' ;; esac
+ [ "$quality" -ge 1 ] && [ "$quality" -le 99 ] || fail 'JPEG quality must be 1..99'
+ [ "$exposure" -ge 50 ] && [ "$exposure" -le 4500 ] || fail 'Exposure must be 50..4500 us'
+}
 start_impl() {
  mode=$1
+ [ "$mode" != events210 ] || check_events210
  shift
  sensor_sync=${TIDESENSE_UVC_SENSOR_SYNC:-0}
  if [ "$mode" != 400p40 ]; then sensor_sync=1; fi
@@ -126,7 +142,7 @@ EOF
  maxpacket=3072
  [ "$mode" != events50 ] || maxpacket=2048
  case "$mode" in
-  480p180|400p210) maxpacket=1024 ;;
+  480p180|400p210|events210) maxpacket=1024 ;;
   *) [ "$fe_only" != Y ] || fail "load the VI driver with the ISP path enabled" ;;
  esac
  if [ ! -r /sys/module/dwc2/parameters/gadget_desc_dma ] ||
@@ -246,7 +262,7 @@ phase_status() {
  live_profile=
  if [ -f "$state/ready" ] && read_pid; then
   live_profile=$(cat "$state/mode")
-  case "$live_profile" in events50|400p40|400p50|400p50-ae|800p60|480p180|400p210) ;; *) live_profile= ;; esac
+  case "$live_profile" in events50|400p40|400p50|400p50-ae|800p60|480p180|400p210|events210) ;; *) live_profile= ;; esac
   if [ "$live_profile" != events50 ] && [ -f "$state/phase_lock" ]; then live_profile=$live_profile-lock; fi
  fi
  phase_status=$(cat "$phase_result" 2>/dev/null || :)
@@ -261,8 +277,41 @@ phase_status() {
 
 case "${1:-status}" in
  apply-profile)
-  [ "$#" -eq 2 ] && [ "$2" = events50 ] || fail 'Usage: run.sh apply-profile events50'
-  queue_phase events50
+  [ "$#" -eq 2 ] || fail 'Usage: run.sh apply-profile events50|events210'
+  case "$2" in
+   events50) queue_phase events50 ;;
+   events210)
+    check_events210
+    mkdir "$switch" 2>/dev/null || fail 'USB switch or measurement is already running'
+    trap 'rmdir "$switch"' EXIT
+    set_phase_result measuring
+    nohup "$base/run.sh" _events210 </dev/null >>"$log" 2>&1 &
+    trap - EXIT
+    echo '{"applying":true}'
+    ;;
+   *) fail 'Unknown event profile' ;;
+  esac
+  ;;
+ _events210)
+  trap 'rc=$?; trap - EXIT
+   if [ "$rc" != 0 ]; then set_phase_result failed; fi
+   rmdir "$switch"; exit "$rc"' EXIT
+  sleep 1
+  previous=
+  if [ -d "$state" ]; then
+   previous=$(cat "$state/mode")
+   previous_sync=$(cat "$state/sensor_sync")
+   restore
+  fi
+  if "$base/run.sh" _profile-start events210 1; then
+   set_phase_result idle
+  else
+   if [ -n "$previous" ] && [ "$previous" != events210 ] && [ ! -d "$state" ]; then
+    "$base/run.sh" _profile-start "$previous" "$previous_sync" ||
+     fail 'events210 startup and previous profile recovery failed'
+   fi
+   fail 'events210 startup failed; check uvc.log'
+  fi
   ;;
  apply-auto)
   [ "$#" -eq 1 ] || fail 'apply-auto takes no arguments'
@@ -302,20 +351,31 @@ case "${1:-status}" in
    _meter-light) shift; lm_run "$@" ;;
   esac
   ;;
- boot-capable) [ -x "$base/bin/tidesense_uvc" ] ;;
+ boot-capable)
+  [ -x "$base/bin/tidesense_uvc" ] || exit 1
+  # Older startup scripts only ask whether the application is installed.
+  [ "$#" -gt 1 ] || exit 0
+  case "$2" in
+   events210) check_events210 ;;
+   events50|400p50-ae-lock) [ -x "$base/survey.sh" ] || exit 1 ;;
+   400p50-ae) ;;
+   *) exit 1 ;;
+  esac
+  "$base/bin/tidesense_uvc" --describe "${2%-lock}" >/dev/null
+  ;;
  boot)
   # Called after the SDK probes RNDIS and before its first UDC bind.
   profile=${2:-}
-  case "$profile" in 400p50-ae|400p50-ae-lock) ;; *) exit 1 ;; esac
+  case "$profile" in events210|events50|400p50-ae|400p50-ae-lock) ;; *) exit 1 ;; esac
   set -- /sys/class/udc/*
   [ "$#" -eq 1 ] && [ -e "$1" ] || exit 1
   TIDESENSE_BOOT_UDC=${1##*/}; export TIDESENSE_BOOT_UDC
   export TIDESENSE_UVC_SENSOR_SYNC=1
   ln -s "$gadget/functions/rndis.usb0" "$config/rndis.usb0"
-  if [ "$profile" = 400p50-ae-lock ]; then
+  if [ "$profile" = 400p50-ae-lock ] || [ "$profile" = events50 ]; then
    mkdir "$switch" || fail "USB switch in progress"
    set_phase_result measuring
-   "$base/run.sh" _phase-auto 400p50-ae
+   "$base/run.sh" _phase-auto "${profile%-lock}"
   else
    (start_impl "$profile")
   fi
@@ -418,6 +478,7 @@ case "${1:-status}" in
    else
     set -- "$action" "${2:-400p40}"
    fi
+   [ "$2" != events210 ] || check_events210
    "$base/bin/tidesense_uvc" --describe "$2" >/dev/null || fail "unknown mode: $2"
   else
    [ "$#" -eq 1 ] || fail "stop takes no arguments"
@@ -438,6 +499,7 @@ case "${1:-status}" in
    restore
    echo 'RNDIS-only mode restored'
   fi
+  set_phase_result idle
   ;;
  status)
   if read_pid; then echo "UVC process $pid; RNDIS 192.168.123.99"; else echo 'UVC process stopped'; fi
@@ -446,7 +508,13 @@ case "${1:-status}" in
   ;;
  capture)
   [ "$#" -eq 3 ] || [ "$#" -eq 4 ] || fail "Usage: run.sh capture OUTPUT.mjpg FRAME_COUNT [MODE]"
+  if [ "${4:-}" = events210 ]; then
+   check_events210
+   export TIDESENSE_SOC_PWM=1 TIDESENSE_PWM_HELPER="$base/fsin_pwm.sh"
+   exec "$base/bin/tidesense_uvc" --mode events210 --ini "$base/sensor_cfg.ini" --capture "$2" --frames "$3" \
+    --quality "$quality" --exposure-us "$exposure"
+  fi
   exec "$base/bin/tidesense_uvc" --mode "${4:-400p40}" --ini "$base/sensor_cfg.ini" --capture "$2" --frames "$3"
   ;;
- *) fail "Usage: $0 start [MODE] | stop | status | capture OUTPUT.mjpg FRAME_COUNT [MODE]" ;;
+ *) fail "Usage: $0 start [MODE] | apply-profile events50|events210 | phase-status | stop | status | capture OUTPUT.mjpg FRAME_COUNT [MODE]" ;;
 esac
