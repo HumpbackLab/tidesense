@@ -48,7 +48,7 @@ ros2 topic echo /tidesense/pose geometry_msgs/msg/PoseStamped --qos-reliability 
 ros2 topic echo /tidesense/tracking std_msgs/msg/Bool --qos-reliability best_effort
 ```
 
-消息沿用 `T_odom_body`、`odom` 坐标系、xyzw 四元数和原有采集时间戳映射；失去跟踪时仅发 tracking=false。
+位姿消息的 `frame_id` 按共用输出配置选择 `odom`（未配置机体安装方向或离线回放）、`odom_frd` 或 `odom_flu`（机体），沿用 xyzw 四元数和原有采集时间戳映射；失去跟踪时仅发 tracking=false。
 原生通信出错会在通信线程清理并重试，VIO 持续运行；队列总容量 64，过载丢弃最旧位姿。
 标定继续通过原始数据录制和离线求解，不使用 ROS 图像录制通道。
 

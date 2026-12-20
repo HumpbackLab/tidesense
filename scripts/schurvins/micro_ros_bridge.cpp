@@ -75,6 +75,7 @@ struct MicroRosBridge::Impl {
   static constexpr size_t imu_capacity = 2000; // 10 seconds at 200 Hz.
 
   std::vector<uint8_t> image_pair;
+  const std::string frame_id;
   std::string agent, port;
   unsigned domain;
   std::atomic<bool> stop{false};
@@ -88,7 +89,7 @@ struct MicroRosBridge::Impl {
   std::thread worker;
   uint64_t published = 0, connections = 0, image_pairs = 0;
 
-  explicit Impl(bool images, bool imu) : calibration(images), imu_enabled(imu), image_pair(images ? pixels*2 : 0), agent(env("SCHUR_MICRO_ROS_AGENT", "")),
+  explicit Impl(bool images, bool imu, const char* frame) : calibration(images), imu_enabled(imu), image_pair(images ? pixels*2 : 0), frame_id(frame), agent(env("SCHUR_MICRO_ROS_AGENT", "")),
            port(std::to_string(integer("SCHUR_MICRO_ROS_PORT", 8888, 1, 65535))),
            domain(integer("SCHUR_MICRO_ROS_DOMAIN", 0, 0, 232)) {
     if (imu && !images) throw std::runtime_error("IMU publishing requires calibration mode");
@@ -214,7 +215,7 @@ struct MicroRosBridge::Impl {
         tracking_ok = true;
         if (!geometry_msgs__msg__PoseStamped__init(&pose)) throw std::runtime_error("pose allocation");
         message_ok = true;
-        if (!rosidl_runtime_c__String__assign(&pose.header.frame_id, "odom"))
+        if (!rosidl_runtime_c__String__assign(&pose.header.frame_id, frame_id.c_str()))
           throw std::runtime_error("frame_id allocation");
       }
       if (imu_enabled) {
@@ -334,7 +335,7 @@ struct MicroRosBridge::Impl {
     if (initialized) discard(rcl_init_options_fini(&options));
   }
 };
-MicroRosBridge::MicroRosBridge(bool calibration, bool imu) { if (requested()) impl_.reset(new Impl(calibration, imu)); }
+MicroRosBridge::MicroRosBridge(bool calibration, bool imu, const char* frame) { if (requested()) impl_.reset(new Impl(calibration, imu, frame)); }
 bool MicroRosBridge::submitImu(uint64_t t, const double* g, const double* a) { return impl_ && impl_->submitImu(t,g,a); }
 void MicroRosBridge::finishImu() { if (impl_) impl_->finishImu(); }
 bool MicroRosBridge::submitImages(uint64_t t, const uint8_t* l, const uint8_t* r) {
@@ -350,7 +351,7 @@ void MicroRosBridge::submit(uint64_t t, bool tracking, const double* p, const do
 }
 #else
 struct MicroRosBridge::Impl {};
-MicroRosBridge::MicroRosBridge(bool, bool) {
+MicroRosBridge::MicroRosBridge(bool, bool, const char*) {
   if (requested()) throw std::runtime_error("ROS telemetry was not compiled in; rebuild with SCHUR_ROS_BACKEND=micro-ros or native-dds, or set SCHUR_ROS=0");
 }
 bool MicroRosBridge::compiled() { return false; }

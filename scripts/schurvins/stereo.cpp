@@ -121,6 +121,7 @@ int main(int argc, char** argv) {
       "SCHUR_PREDICTION=0 selects visual poses, 1 enables IMU prediction (default).\n"
       "SCHUR_PREDICTION_HZ limits predicted output (default IMU rate); SCHUR_PREDICTION_CSV=<path> saves all predictions.\n"
       "Live --vio: optional PX4 MAVLink 2 ODOMETRY.\n"
+      "Shared ROS/MAVLink output_frame: frd or flu. Both require mount_rpy_deg.\n"
       "SCHUR_MAVLINK_CONFIG overrides /mnt/data/tide-configurator/mavlink.yaml (default off).\n"
       "Camera modes run the stereo visual frontend without IMU. FRAMES defaults to 120; 0 runs until Ctrl-C.\n"
       "Camera smoke uses test-only geometry, reports input validation, and writes no poses.\n"
@@ -151,7 +152,8 @@ int main(int argc, char** argv) {
   FLAGS_logtostderr = true;
   cv::setNumThreads(1);
   try {
-    RosBridge ros;
+    const PoseConfig outputs = live_vio && !smoke ? PoseConfig::load() : PoseConfig{};
+    RosBridge ros(outputs.frameId());
     // Use acquisition time, not network arrival time. Dataset timestamps remain
     // unchanged. Live timestamps share CLOCK_MONOTONIC with the input adapters.
     const int64_t ros_clock_offset = camera && ros.enabled()
@@ -242,11 +244,6 @@ int main(int argc, char** argv) {
         svo::StereoTriangulationOptions(), reproj, svo::FeatureTrackerOptions(), cams);
     if (imu) vio.setImuHandler(imu);
     vio.start();
-    std::unique_ptr<MavlinkOutput> mavlink;
-    if (live_vio && !smoke) {
-      mavlink.reset(new MavlinkOutput(cams->get_T_C_B(0).inverse().getEigenQuaternion()));
-      if (!mavlink->enabled()) mavlink.reset();
-    }
     std::unique_ptr<VioRecording> recording;
     if (!record_dir.empty())
       recording.reset(new VioRecording(record_dir, yaml, cameraConfiguration(camera_config)));
@@ -284,7 +281,7 @@ int main(int argc, char** argv) {
       if (!output_hz || output_hz > imu_cal.imu_rate)
         throw std::runtime_error("SCHUR_PREDICTION_HZ must be an integer from 1 to the IMU rate");
     }
-    PoseOutput output(ros, mavlink.get(), ros_clock_offset, output_hz);
+    PoseOutput output(ros, outputs, cams->get_T_C_B(0).inverse().getEigenQuaternion(), ros_clock_offset, output_hz);
     std::unique_ptr<ImuPrediction> prediction;
     if (const char* csv = std::getenv("SCHUR_PREDICTION_CSV")) {
       if (!predict) throw std::runtime_error("SCHUR_PREDICTION_CSV requires IMU prediction");

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ros_bridge.hpp"
 #include "micro_ros_bridge.hpp"
-struct RosBridge::Impl {MicroRosBridge transport;};
-RosBridge::RosBridge():impl_(new Impl) {}
+struct RosBridge::Impl {
+  explicit Impl(const char* frame) : transport(false, false, frame) {}
+  MicroRosBridge transport;
+};
+RosBridge::RosBridge(const char* frame):impl_(new Impl(frame)) {}
 RosBridge::~RosBridge()=default;
 bool RosBridge::compiled() {return MicroRosBridge::compiled();}
 const char* RosBridge::backend() {return compiled()?"micro-ros":"none";}

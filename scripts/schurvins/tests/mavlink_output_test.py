@@ -10,7 +10,7 @@ import termios
 from pymavlink.dialects.v20 import common as mav
 
 
-def run(config, mount='forward', success=True):
+def run(config, mount='forward', success=True, frame='frd', serial=True):
     master, slave = os.openpty()
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -26,14 +26,27 @@ def run(config, mount='forward', success=True):
                     data.extend(os.read(master, 16384))
             except BlockingIOError:
                 pass
-            if not data:
+            if not success:
+                assert not data
                 return []
+            frame_id, *rows = proc.stdout.splitlines()
+            assert frame_id.decode() == ('odom' if frame is None else 'odom_' + frame)
+            ros = [tuple(map(float, row.split())) for row in rows]
+            poses = [row for row in ros if row[1]]
+            if not serial:
+                assert not data and poses
+                expected = {None: [1, 2, 3], 'frd': [2, 1, -3], 'flu': [2, -1, 3]}
+                close(poses[0][2:5], expected[frame])
+                if frame is not None:
+                    close([abs(poses[0][5]), *poses[0][6:]], [1, 0, 0, 0])
+                return poses
             tty = termios.tcgetattr(slave)
             assert tty[5] == termios.B115200
             assert not tty[2] & (termios.PARENB | termios.CSTOPB | termios.CRTSCTS)
             messages = mav.MAVLink(None).parse_buffer(data)
-            ros = [tuple(map(int, row.split())) for row in proc.stdout.splitlines()]
-            assert [stamp for stamp, valid in ros if valid] == [msg.time_usec for msg in messages]
+            assert [row[0] for row in poses] == [msg.time_usec for msg in messages]
+            for row, msg in zip(poses, messages):
+                close(row[2:], [msg.x, msg.y, msg.z, *msg.q])
             assert ros[-2] == (messages[-1].time_usec - 1000, 0)
             return messages
     finally:
@@ -47,7 +60,36 @@ def close(actual, expected):
 
 
 if __name__ == '__main__':
-    assert not run('enabled: false')
+    poses = run('enabled: false', frame=None, serial=False)
+    close(poses[0][5:], [2**-0.5, 0, 0, 2**-0.5])
+    for retired in ('imu_level', 'raw'):
+        assert not run(f'enabled: false\noutput_frame: {retired}\nmount_rpy_deg: [0,0,0]', success=False)
+    for frame in ('flu', 'frd'):
+        run(f'enabled: false\noutput_frame: {frame}\nmount_rpy_deg: [0,0,0]', frame=frame, serial=False)
+        assert not run(f'enabled: false\noutput_frame: {frame}', success=False)
+        # Keep the same 90 degree installation rotation when changing output convention.
+        for mode in ('visual', 'forward'):
+            messages = run(f'enabled: true\noutput_frame: {frame}\nmount_rpy_deg: [0,0,90]', mode, frame=frame)
+            sign = 1 if frame == 'flu' else -1
+            for msg in messages:
+                close([msg.x, msg.y, msg.z], [-1, -2*sign, 3*sign])
+            close([abs(messages[0].q[0]), *messages[0].q[1:]], [1, 0, 0, 0])
+            q = messages[-1].q
+            close([x * math.copysign(1, q[0]) for x in q], [2**-0.5, 0, 0, -sign*2**-0.5])
+    assert not run('enabled: false\noutput_frame: unknown', success=False)
+    for mount, pitch in [('forward', 0), ('down', -90), ('visual', 0)]:
+        messages = run(f'enabled: true\noutput_frame: flu\nmount_rpy_deg: [0,{pitch},0]', mount, frame='flu')
+        assert len(messages) == (21 if mount == 'visual' else 41)
+        for msg in messages:
+            assert msg.frame_id == msg.child_frame_id == mav.MAV_FRAME_LOCAL_FLU
+            close([msg.x, msg.y, msg.z], [2, -1, 3])
+            if mount == 'visual':
+                assert all(math.isnan(x) for x in (msg.vx, msg.vy, msg.vz))
+            else:
+                close([msg.vx, msg.vy, msg.vz], [5, -4, 6])
+        close([abs(messages[0].q[0]), *messages[0].q[1:]], [1, 0, 0, 0])
+        q = messages[-1].q
+        close([x * math.copysign(1, q[0]) for x in q], [2**-0.5, 0, 0, -2**-0.5])
     assert not run('enabled: true', success=False)
     assert not run('enabled: true\nmount_rpy_deg: [0,0,0]\nbaud: 9600', success=False)
     assert not run('enabled: true\nmount_rpy_deg: [0,0,0]\nbaud: invalid', success=False)
@@ -76,4 +118,4 @@ if __name__ == '__main__':
                 assert all(math.isnan(x) for x in (msg.vx, msg.vy, msg.vz))
             else:
                 close([msg.vx, msg.vy, msg.vz], [5, 4, -6] if i < count else [4, -5, -6])
-    print('PASS: ROS/MAVLink timestamps, visual and predicted rates, CRC, FRD, mounts, loss and recovery')
+    print('PASS: ROS/MAVLink timestamps, visual and predicted rates, CRC, shared FRD/FLU, mounts, loss and recovery')

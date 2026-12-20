@@ -7,7 +7,7 @@
 class RosBridge {
  public:
   // Native DDS defaults on; SCHUR_ROS=0 disables it. micro-ROS remains opt-in.
-  RosBridge();
+  explicit RosBridge(const char* frame_id = "odom");
   ~RosBridge();
   RosBridge(const RosBridge&)=delete;
   RosBridge& operator=(const RosBridge&)=delete;
