@@ -33,7 +33,13 @@ SCHUR_PREDICTION=0 ./run.sh --vio schurvins.yaml auto /mnt/data/vio-poses.csv 0
 原生后端只使用 `SCHUR_ROS`，不读取 micro-ROS 的 Agent / 端口配置。
 `./run.sh --help` 显示 `ROS backend: native-dds`。
 
-默认使用 Cyclone DDS 的自动发现，也可编辑包中 `cyclonedds.xml` 的板端网卡地址及电脑 peer，然后设置：
+通过新版双目固件的 `start-vio.sh` 启动时，手动启动和开机启动都通过 `usb0` 使用
+`AllowMulticast=spdp`，仅节点发现使用组播，话题数据走单播。板端内核需启用
+`CONFIG_IP_MULTICAST=y`。旧内核缺少 `/proc/net/igmp` 时，启动脚本回退到保存的单播地址。
+显式设置的 `CYCLONEDDS_URI` 优先。电脑在同一 USB 网络和 ROS domain 上即可订阅。
+
+直接执行包内 `run.sh` 默认使用 Cyclone DDS 的自动发现。需要固定单播时，可编辑包中
+`cyclonedds.xml` 的板端网卡地址及电脑 peer，然后设置：
 
 ```bash
 export CYCLONEDDS_URI="file://$PWD/cyclonedds.xml"
