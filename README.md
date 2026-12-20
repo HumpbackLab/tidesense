@@ -37,7 +37,7 @@ TideSense 系列视觉惯性里程计（VIO）有双目版 **TideSense** 和单�
 | 双目与相机–IMU 标定 | [标定](scripts/calibration/README.md) |
 | USB 双目 MJPEG + IMU | [UVC](scripts/uvc/README.md) |
 | 双目模拟事件预览，50 fps，自动曝光与灯光锁相 | [事件相机档](scripts/uvc/README.md#双目模拟事件预览) |
-| 高速双目模拟事件，210 fps，RAW8 固定曝光 | [events210](scripts/uvc/README.md#高速双目模拟事件) |
+| 210 fps 高速双目模拟事件 | [events210](scripts/uvc/README.md#高速双目模拟事件) |
 | 毫米深度与 CameraInfo | [深度](scripts/depth/README.md) |
 | 共享帧 VIO 与 TPU 深度 | [联合模式](scripts/vio-depth/README.md) |
 | 网页预览与设置 | [TideConfigurator](https://github.com/HumpbackLab/tide_configurator) |
