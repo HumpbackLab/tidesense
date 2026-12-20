@@ -7,7 +7,7 @@
 class MicroRosBridge {
  public:
   // Runtime opt-in: SCHUR_ROS=1 (or legacy SCHUR_MICRO_ROS=1). Off creates no thread/context.
-  explicit MicroRosBridge(bool calibration = false, bool imu = false);
+  explicit MicroRosBridge(bool calibration = false, bool imu = false, const char* frame_id = "odom");
   ~MicroRosBridge();
   MicroRosBridge(const MicroRosBridge&) = delete;
   MicroRosBridge& operator=(const MicroRosBridge&) = delete;

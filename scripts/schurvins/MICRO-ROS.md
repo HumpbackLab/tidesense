@@ -15,7 +15,7 @@ protocol. A micro-ROS Agent on the companion computer exposes the node
 
 | Topic | Type | Meaning |
 | --- | --- | --- |
-| `/tidesense/pose` | `geometry_msgs/msg/PoseStamped` | Tracked body/IMU pose `T_odom_body`, metres, quaternion xyzw; `frame_id=odom` |
+| `/tidesense/pose` | `geometry_msgs/msg/PoseStamped` | Tracked body/IMU pose `T_odom_body`, metres, quaternion xyzw. The frame ID is `odom` (no vehicle configuration or offline replay), `odom_frd` or `odom_flu` (vehicle) |
 | `/tidesense/tracking` | `std_msgs/msg/Bool` | Whether the current output has a valid pose; false suppresses pose publication |
 
 Use a sensor-data/best-effort subscription (a reliable subscriber will not match).

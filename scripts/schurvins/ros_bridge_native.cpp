@@ -44,13 +44,14 @@ void discard(rcl_ret_t value) {if(value!=RCL_RET_OK) rcl_reset_error();}
 struct RosBridge::Impl {
  struct Sample {uint64_t stamp;bool tracking;double p[3],q[4];};
  const unsigned domain;
+ const std::string frame_id;
  std::mutex mutex;
  std::condition_variable wake;
  std::deque<Sample> queue;
  bool stop=false;
  uint64_t published=0,dropped=0,connections=0;
  std::thread worker;
- Impl():domain(domainId()),worker(&Impl::run,this) {}
+ explicit Impl(const char* frame):domain(domainId()),frame_id(frame),worker(&Impl::run,this) {}
  ~Impl() {
   {std::lock_guard<std::mutex> lock(mutex);stop=true;}
   wake.notify_one();worker.join();
@@ -86,7 +87,7 @@ struct RosBridge::Impl {
    check(rclc_publisher_init_best_effort(&tracking_pub,&node,ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs,msg,Bool),"tracking"),"tracking");tracking_ok=true;
    if(!geometry_msgs__msg__PoseStamped__init(&pose)) throw std::runtime_error("pose allocation");
    message_ok=true;
-   if(!rosidl_runtime_c__String__assign(&pose.header.frame_id,"odom")) throw std::runtime_error("frame_id allocation");
+   if(!rosidl_runtime_c__String__assign(&pose.header.frame_id,frame_id.c_str())) throw std::runtime_error("frame_id allocation");
    ++connections;std::cerr<<"native-DDS: ready domain="<<domain<<" (VIO remains independent)\n";
    while(true) {
     Sample s;
@@ -116,7 +117,7 @@ struct RosBridge::Impl {
   }
  }
 };
-RosBridge::RosBridge() {if(requested()) impl_.reset(new Impl);}
+RosBridge::RosBridge(const char* frame) {if(requested()) impl_.reset(new Impl(frame));}
 RosBridge::~RosBridge()=default;
 bool RosBridge::compiled() {return true;}
 const char* RosBridge::backend() {return "native-dds";}

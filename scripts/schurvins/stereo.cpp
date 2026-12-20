@@ -4,8 +4,8 @@
 #include "jpeg_publisher.hpp"
 #include "live_imu.hpp"
 #include "imu_prediction.hpp"
+#include "pose_output.hpp"
 #include <svo/schur_vins.h>
-#include "ros_bridge.hpp"
 #include "imu_intrinsics.hpp"
 #include "recording.hpp"
 #include <algorithm>
@@ -117,8 +117,12 @@ int main(int argc, char** argv) {
       "JPEG runs in an application thread with no rate limiter; slow encoding/publishing backpressures capture.\n"
       "For calibration, record raw data with tidesense_record and export to Kalibr; no separate capture mode.\n"
       "VIO modes use the SPI2 IIO IMU. Use run.sh with IMU_DEVICE=auto.\n"
-      "IMU prediction defaults ON: IMU-rate ROS poses; POSES.csv stays visual-rate.\n"
-      "SCHUR_PREDICTION=0 disables prediction; SCHUR_PREDICTION_CSV=<path> saves predicted poses.\n"
+      "ROS and MAVLink use the same poses. POSES.csv stays visual-rate.\n"
+      "SCHUR_PREDICTION=0 selects visual poses, 1 enables IMU prediction (default).\n"
+      "SCHUR_PREDICTION_HZ limits predicted output (default IMU rate); SCHUR_PREDICTION_CSV=<path> saves all predictions.\n"
+      "Live --vio: optional PX4 MAVLink 2 ODOMETRY.\n"
+      "Shared ROS/MAVLink output_frame: frd or flu. Both require mount_rpy_deg.\n"
+      "SCHUR_MAVLINK_CONFIG overrides /mnt/data/tide-configurator/mavlink.yaml (default off).\n"
       "Camera modes run the stereo visual frontend without IMU. FRAMES defaults to 120; 0 runs until Ctrl-C.\n"
       "Camera smoke uses test-only geometry, reports input validation, and writes no poses.\n"
       "STEREO: timestamp_ns,left_image,right_image (paths relative to CSV)\n"
@@ -148,7 +152,8 @@ int main(int argc, char** argv) {
   FLAGS_logtostderr = true;
   cv::setNumThreads(1);
   try {
-    RosBridge ros;
+    const PoseConfig outputs = live_vio && !smoke ? PoseConfig::load() : PoseConfig{};
+    RosBridge ros(outputs.frameId());
     // Use acquisition time, not network arrival time. Dataset timestamps remain
     // unchanged. Live timestamps share CLOCK_MONOTONIC with the input adapters.
     const int64_t ros_clock_offset = camera && ros.enabled()
@@ -258,7 +263,6 @@ int main(int argc, char** argv) {
     }
     std::ofstream prediction_csv;
     uint64_t predicted_count = 0;
-    std::unique_ptr<ImuPrediction> prediction;
     const char* health_option = std::getenv("SCHUR_HEALTH_GATE");
     if (health_option && std::string(health_option) != "0" &&
         std::string(health_option) != "1")
@@ -268,6 +272,17 @@ int main(int argc, char** argv) {
     if (prediction_option && std::string(prediction_option) != "0" && std::string(prediction_option) != "1")
       throw std::runtime_error("SCHUR_PREDICTION must be 0 or 1");
     const bool predict = use_imu && !self && !smoke && (!prediction_option || std::string(prediction_option) == "1");
+    unsigned output_hz = 0;
+    const char* rate = std::getenv("SCHUR_PREDICTION_HZ");
+    if (predict && rate) {
+      const std::string value(rate);
+      if (!value.empty() && value.size() <= 9 && value.find_first_not_of("0123456789") == std::string::npos)
+        output_hz = std::stoul(value);
+      if (!output_hz || output_hz > imu_cal.imu_rate)
+        throw std::runtime_error("SCHUR_PREDICTION_HZ must be an integer from 1 to the IMU rate");
+    }
+    PoseOutput output(ros, outputs, cams->get_T_C_B(0).inverse().getEigenQuaternion(), ros_clock_offset, output_hz);
+    std::unique_ptr<ImuPrediction> prediction;
     if (const char* csv = std::getenv("SCHUR_PREDICTION_CSV")) {
       if (!predict) throw std::runtime_error("SCHUR_PREDICTION_CSV requires IMU prediction");
       prediction_csv.open(csv);
@@ -276,8 +291,7 @@ int main(int argc, char** argv) {
     }
     if (predict) {
       prediction.reset(new ImuPrediction([&](const PredictedState& s, bool valid) {
-        const uint64_t stamp = uint64_t(int64_t(s.stamp_ns) + ros_clock_offset);
-        ros.submit(stamp, valid, valid ? s.p.data() : nullptr, valid ? s.q.coeffs().data() : nullptr);
+        output.submit(s.stamp_ns, valid, s.p.data(), s.q.coeffs().data(), s.v.data());
         if (valid) ++predicted_count;
         if (prediction_csv.is_open()) {
           prediction_csv << s.stamp_ns << std::setprecision(15);
@@ -288,7 +302,8 @@ int main(int argc, char** argv) {
           if (!prediction_csv) throw std::runtime_error("Prediction CSV write failed");
         }
       }, live_vio));
-      std::cerr << "prediction: IMU-rate poses, visual correction + repropagation; stale after 500ms\n";
+      std::cerr << "prediction: " << (output_hz ? output_hz : imu_cal.imu_rate)
+                << " Hz output, visual correction + repropagation; stale after 500ms\n";
     }
     std::unique_ptr<LiveImu> live_imu;
     std::unique_ptr<TideCamera> live;
@@ -463,10 +478,9 @@ int main(int argc, char** argv) {
       ++frames;
       auto f = vio.getLastFrames();
       if (f && f->imu_ready_) ++fused;
-      const uint64_t ros_stamp = uint64_t(int64_t(t) + ros_clock_offset);
       if (!f || !tracking_healthy) {
         if (prediction) prediction->invalidate();
-        else ros.submit(ros_stamp, false);
+        else output.submit(t, false);
         continue;
       }
       auto T = f->get_T_W_B();
@@ -474,8 +488,8 @@ int main(int argc, char** argv) {
       if (!p.allFinite() || !q.coeffs().allFinite()) throw std::runtime_error("Non-finite pose");
       ++tracked;
       // Smoke modes use test geometry and must never advertise a usable pose.
-      if (smoke) ros.submit(ros_stamp, false);
-      else if (!prediction) ros.submit(ros_stamp, true, p.data(), q.coeffs().data());
+      if (smoke) output.submit(t, false);
+      else if (!prediction) output.submit(t, true, p.data(), q.coeffs().data());
       if (prediction) {
         schur_vins::SchurVINS::ImuSnapshot snapshot;
         if (f->imu_ready_ && vio.schur_vins_ && vio.schur_vins_->getImuSnapshot(snapshot)) {
