@@ -71,11 +71,6 @@ int main(int argc, char **argv) {
   free(src); return 2;
  }
  if (fast_events) {
-  /* Both sensors become slaves if the backend sees a PWM request, even "0".
-     events210 always uses the right sensor as the sync source. */
-  if (unsetenv("TIDESENSE_SOC_PWM")) {
-   perror("events210 sensor sync"); free(src); return 1;
-  }
   if (access("/sys/module/cv181x_vi/parameters/tidesense_rearm_attempts_left", F_OK) ||
       access("/sys/module/cv181x_vi/parameters/tidesense_rearm_attempts_right", F_OK))
    fprintf(stderr, "events210: VI RAW queue recovery not detected. Update the full SG2002 firmware to avoid stalls.\n");

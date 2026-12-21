@@ -25,7 +25,7 @@ cd /mnt/data/tidesense-uvc
 
 ## 高速双目模拟事件
 
-`./run.sh apply-profile events210` 切换到 210 fps 双目模拟事件档，右目同步左目，曝光固定，适合光线充足的快速运动场景。此命令不改变开机设置。
+`./run.sh apply-profile events210` 使用 210 fps 固定曝光，适合光照充足的快速运动场景。临时切换不改变开机设置。
 
 如提示 VI 驱动需要升级，请更新完整的 SG2002 固件。
 
@@ -58,7 +58,7 @@ Run `./run.sh apply-profile events50` in the package directory and select 1280×
 
 ### High-speed stereo events
 
-`./run.sh apply-profile events210` switches to 210 fps stereo events with fixed exposure for fast motion in bright light. The right sensor triggers the left. Boot settings stay unchanged.
+`./run.sh apply-profile events210` uses fixed exposure at 210 fps for fast motion under bright light. Temporary profile changes leave boot settings intact.
 
 If you see a VI driver warning, update the full SG2002 firmware.
 
