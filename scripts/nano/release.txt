@@ -1,0 +1,14 @@
+TideSense Nano
+
+1. 在 BurnTool 中加载 image/nor_burn_table.xml，烧写同目录的 SPI NOR 固件。
+2. 只看实时预览时，连接 TideConfigurator 即可，无需 SD 卡。
+3. 如需运行 OpenVINS，插入 FAT32 格式的 SD 卡并启动设备。在 TideConfigurator
+   中连接 TideSense Nano，进入「VIO 部署」，直接上传 openvins-nano.tar.gz。
+   请保持该文件压缩状态。安装包内的标定仅供试跑，正式使用前请应用本机标定。
+
+1. Load image/nor_burn_table.xml in BurnTool to flash the SPI NOR firmware.
+2. Live preview in TideConfigurator works without an SD card.
+3. To run OpenVINS, boot with a FAT32 SD card inserted. Connect to TideSense Nano
+   in TideConfigurator and upload openvins-nano.tar.gz on the VIO deployment page.
+   Keep the file compressed. Use the bundled calibration for a trial run and
+   apply your own board calibration before relying on the results.
