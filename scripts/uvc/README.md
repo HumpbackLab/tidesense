@@ -25,7 +25,7 @@ cd /mnt/data/tidesense-uvc
 
 ## 高速双目模拟事件
 
-`./run.sh apply-profile events210` 使用 210 fps 固定曝光，适合光照充足的快速运动场景。临时切换不改变开机设置。
+`./run.sh apply-profile events210` 采用右目主、左目从的传感器同步方式，固定曝光，帧率为 210 fps，适合光照充足的快速运动场景。临时切换不改变开机设置。
 
 ## IMU 数据
 
@@ -56,7 +56,7 @@ Run `./run.sh apply-profile events50` in the package directory and select 1280×
 
 ### High-speed stereo events
 
-`./run.sh apply-profile events210` uses fixed exposure at 210 fps for fast motion under bright light. Temporary profile changes leave boot settings intact.
+`./run.sh apply-profile events210` uses the right sensor to synchronize both cameras at 210 fps with fixed exposure for fast motion under bright light. Temporary profile changes leave boot settings intact.
 
 ### IMU samples
 

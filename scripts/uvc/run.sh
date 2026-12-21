@@ -93,9 +93,10 @@ start_producer() {
   set -- "$@" --quality "${EVENTS210_QUALITY:-30}" --exposure-us "${EVENTS210_EXPOSURE_US:-500}"
  fi
  case "$producer_mode" in
-  480p180|400p210|events210)
+  480p180|400p210)
    export TIDESENSE_SOC_PWM=1 TIDESENSE_PWM_HELPER="$base/fsin_pwm.sh"
    ;;
+  events210) unset TIDESENSE_SOC_PWM TIDESENSE_PWM_HELPER ;;
  esac
  nohup "$base/bin/tidesense_uvc" "$@" </dev/null >>"$log" 2>&1 &
  producer=$!
@@ -120,7 +121,7 @@ wait_producer() {
  done
 }
 check_events210() {
- [ -x "$base/fsin_pwm.sh" ] && [ -x "$base/bin/tidesense_uvc" ] || fail 'Incomplete events210 package'
+ [ -x "$base/bin/tidesense_uvc" ] || fail 'Incomplete events210 package'
  quality=${EVENTS210_QUALITY:-30}
  exposure=${EVENTS210_EXPOSURE_US:-500}
  case "$quality:$exposure" in *[!0-9:]*|*:*:*) fail 'Use numeric JPEG quality and exposure' ;; esac
@@ -531,8 +532,8 @@ case "${1:-status}" in
   [ "$#" -eq 3 ] || [ "$#" -eq 4 ] || fail "Usage: run.sh capture OUTPUT.mjpg FRAME_COUNT [MODE]"
   if [ "${4:-}" = events210 ]; then
    check_events210
-   export TIDESENSE_SOC_PWM=1 TIDESENSE_PWM_HELPER="$base/fsin_pwm.sh"
-   exec "$base/bin/tidesense_uvc" --mode events210 --ini "$base/sensor_cfg.ini" --capture "$2" --frames "$3" \
+   unset TIDESENSE_SOC_PWM TIDESENSE_PWM_HELPER
+   exec "$base/bin/tidesense_uvc" --mode events210 --master right --ini "$base/sensor_cfg.ini" --capture "$2" --frames "$3" \
     --quality "$quality" --exposure-us "$exposure"
   fi
   exec "$base/bin/tidesense_uvc" --mode "${4:-400p40}" --ini "$base/sensor_cfg.ini" --capture "$2" --frames "$3"
