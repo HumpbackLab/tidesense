@@ -25,7 +25,8 @@ cd /mnt/data/tidesense-uvc
 
 ## 高速双目模拟事件
 
-`./run.sh apply-profile events210` 采用右目主、左目从的传感器同步方式，固定曝光，帧率为 210 fps，适合光照充足的快速运动场景。临时切换不改变开机设置。
+`./run.sh apply-profile events210` 由右目同步左目，采用固定曝光，帧率为 210 fps，适合光照充足的快速运动场景。临时切换不改变开机设置。
+使用旧固件时，请升级到包含 [RAW 队列恢复](https://github.com/HumpbackLab/osdrv/commit/786eb250b7c5b13da4abc50321d2257c10dd004e) 的完整 SG2002 镜像。单独更新 UVC 应用不会更新驱动。
 
 ## IMU 数据
 
@@ -57,6 +58,7 @@ Run `./run.sh apply-profile events50` in the package directory and select 1280×
 ### High-speed stereo events
 
 `./run.sh apply-profile events210` uses the right sensor to synchronize both cameras at 210 fps with fixed exposure for fast motion under bright light. Temporary profile changes leave boot settings intact.
+For older devices, install a full SG2002 image with [RAW queue recovery](https://github.com/HumpbackLab/osdrv/commit/786eb250b7c5b13da4abc50321d2257c10dd004e). Updating the UVC app alone leaves the driver unchanged.
 
 ### IMU samples
 
