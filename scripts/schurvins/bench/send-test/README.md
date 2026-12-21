@@ -1,24 +1,29 @@
-# Basic transport cost on TideSense
+[English](#english)
 
-This is an isolated experiment, not the production ROS bridge. It does not edit
-the native entry point, SchurVINS source, existing build tree, or SD image.
+# SchurVINS 传输开销测试
 
-## Build and run
+独立测量板端发送开销。先准备启用六项 NEON 优化的 GCC 11 `opt-all` 构建、板端回放数据和 `SSHPASS`。默认板端 `192.168.123.99`，接收端 `192.168.123.2:39281`。
 
-Prerequisite: the existing GCC 11 `opt-all` build and its dependencies, with all
-six NEON options enabled. `build.py` copies the native entry point into its own
-ignored build directory and links the existing static libraries read-only.
+从 SDK 根目录运行，将 `RESULTS_DIR` 换成实际结果目录。
 
 ```sh
 python3 scripts/schurvins/bench/send-test/build.py
-# Configure SSHPASS in the environment for the test board.
 python3 scripts/schurvins/bench/send-test/run.py
-python3 scripts/schurvins/bench/send-test/summarize.py <results-directory>
+python3 scripts/schurvins/bench/send-test/summarize.py RESULTS_DIR
 ```
 
-The runner uses board 192.168.123.99 and receiver 192.168.123.2:39281 on RNDIS.
-It creates a uniquely named directory in board tmpfs and removes its own files
-after successful completion. Existing calibration, image CSV and IMU files in
-`/mnt/data/schur-opt-test` and the EuRoC replay directory are read-only.
+[测试结果](VALIDATION.md)
 
-实验记录与复测细节见 [VALIDATION.md](VALIDATION.md)。
+## English
+
+This isolated benchmark measures board-side transport costs. Prepare the GCC 11 `opt-all` build with all six NEON options, board replay data and `SSHPASS`. Defaults are `192.168.123.99` for the board and `192.168.123.2:39281` for the receiver.
+
+Run from the SDK root and replace `RESULTS_DIR` with the run directory.
+
+```sh
+python3 scripts/schurvins/bench/send-test/build.py
+python3 scripts/schurvins/bench/send-test/run.py
+python3 scripts/schurvins/bench/send-test/summarize.py RESULTS_DIR
+```
+
+[Measurements](VALIDATION.md)

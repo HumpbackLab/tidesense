@@ -1,28 +1,29 @@
-# TideSense OpenVINS IMU-guided LK and covariance timing probe
+[English](#english)
 
-This is an experimental, opt-in A53 replay build. `openvins-core.patch` adds
-camera-frame rotation guesses to stereo temporal LK and timing around
-`StateHelper` covariance operations. `run_record.patch` integrates gyro
-measurements between camera timestamps, subtracts the current gyro bias,
-converts each rotation with that camera's `R_ItoC`, and passes it to the
-tracker. The tracker undistorts each old point, rotates the ray, and distorts
-it back to the current image. The baseline uses the same binary without
-`OPENVINS_IMU_LK`; `OPENVINS_LK_PROBE` and `OPENVINS_COV_PROBE` only enable
-timing logs. Original OpenVINS settings are otherwise unchanged.
+# IMU 辅助 LK 与协方差计时
 
-These patches apply to the checkout created by `scripts/vio-compare/sync.sh`:
+这是 A53 回放实验。先用 [sync.sh](../../sync.sh) 准备独立源码，按实际工作目录调整路径。
 
 ```sh
 cd install/vio-compare-20260924-121320/openvins/open_vins
 git apply ../../../../scripts/vio-compare/probes/imu-lk-cov/openvins-core.patch
 cd ..
 patch -p1 < ../../../scripts/vio-compare/probes/imu-lk-cov/run_record.patch
+cmake --build build-a53 --target run_record -j4
 ```
 
-The relative paths above assume the default work directory. Build with
-`cmake --build build-a53 --target run_record -j4`, strip the result for the
-board, and set the environment variables on the replay command. The probe
-currently lives in the ignored work checkout and is not part of the normal
-OpenVINS build path.
+板端回放时，设置 `OPENVINS_IMU_LK=1` 用陀螺仪旋转估计 LK 初值，取消该变量即可跑基准。`OPENVINS_LK_PROBE` 和 `OPENVINS_COV_PROBE` 分别记录匹配与协方差耗时。见[验证记录](VALIDATION.md)。
 
-实验记录与复测细节见 [VALIDATION.md](VALIDATION.md)。
+## English
+
+This A53 replay experiment uses a separate checkout prepared with [sync.sh](../../sync.sh). Adjust the working directory as needed.
+
+```sh
+cd install/vio-compare-20260924-121320/openvins/open_vins
+git apply ../../../../scripts/vio-compare/probes/imu-lk-cov/openvins-core.patch
+cd ..
+patch -p1 < ../../../scripts/vio-compare/probes/imu-lk-cov/run_record.patch
+cmake --build build-a53 --target run_record -j4
+```
+
+On the board, set `OPENVINS_IMU_LK=1` to initialize LK with gyro rotation. Unset it for the baseline. Use `OPENVINS_LK_PROBE` and `OPENVINS_COV_PROBE` to time matching and covariance operations. See [validation](VALIDATION.md).
