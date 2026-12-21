@@ -45,7 +45,7 @@ if [[ $target == all || $target == ros2 ]]; then
 fi
 if [[ $target == all || $target == package ]]; then
     bash "$TIDESENSE_SDK/tide_configurator/boards/tidesense_nano/package-openvins.sh" \
-        "$vio/bundle" "$vio/ros2" - "$NANO_BUILD/openvins-nano.tar.gz"
+        "$vio/bundle" "$vio/ros2" "$vio/bundle/config" "$NANO_BUILD/openvins-nano.tar.gz"
     PYTHONPATH="$TIDESENSE_SDK/tide_configurator/backend" python3 -B - "$NANO_BUILD/openvins-nano.tar.gz" <<'PYTHON'
 from pathlib import Path
 import sys
@@ -57,5 +57,22 @@ PYTHON
     (
         cd "$NANO_BUILD"
         sha256sum openvins-nano.tar.gz > openvins-nano.tar.gz.sha256
+        # Keep the standalone OpenVINS packaging path for builds without firmware.
+        if [[ $target == package && ! -e tidesense-nano-nor.tar.gz ]]; then
+            echo "Built openvins-nano.tar.gz only. Run image then package for the Nano release."
+            exit 0
+        fi
+
+        # Stage the verified NOR archive so stray files in image/ cannot enter the release.
+        sha256sum -c tidesense-nano-nor.tar.gz.sha256
+        stage=$(mktemp -d "$TMPDIR/release.XXXXXXXX")
+        trap 'rm -rf -- "$stage"' EXIT
+        tar -xzf tidesense-nano-nor.tar.gz -C "$stage" image
+        (cd "$stage/image" && sha256sum -c SHA256SUMS)
+        install -m 0644 "$here/release.txt" "$stage/README.txt"
+        tar -czf "$stage/tidesense-nano.tar.gz" openvins-nano.tar.gz openvins-nano.tar.gz.sha256 \
+            -C "$stage" image README.txt
+        mv "$stage/tidesense-nano.tar.gz" .
+        sha256sum tidesense-nano.tar.gz > tidesense-nano.tar.gz.sha256
     )
 fi

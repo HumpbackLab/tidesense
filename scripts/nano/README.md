@@ -15,12 +15,14 @@ TIDESENSE_DEV_IMAGE=localhost/tidesense-dev:ubuntu24.04 \
 ```sh
 source scripts/nano/env.sh
 JOBS=4 bash "$TIDESENSE_SDK/scripts/nano/build.sh" all
-(cd "$NANO_BUILD" && sha256sum -c tidesense-nano-nor.tar.gz.sha256 openvins-nano.tar.gz.sha256)
+(cd "$NANO_BUILD" && sha256sum -c tidesense-nano.tar.gz.sha256 tidesense-nano-nor.tar.gz.sha256 openvins-nano.tar.gz.sha256)
 ```
 
 ## 产物与烧写
 
-`install/nano/` 下的 `tidesense-nano-nor.tar.gz` 解包后用 `image/nor_burn_table.xml` 烧写。`openvins-nano.tar.gz` 交给 TideConfigurator 安装，实时运行前应用本板标定。构建过程不写设备。
+解压完整发布包 `install/nano/tidesense-nano.tar.gz`，用 BurnTool 加载 `image/nor_burn_table.xml` 烧写 SPI NOR。构建过程不写设备。单独的固件包 `tidesense-nano-nor.tar.gz` 仍保留在构建目录。
+
+如需 OpenVINS，插入 FAT32 格式的 SD 卡再开机。在 TideConfigurator 的「VIO 部署」页直接上传包内的 `openvins-nano.tar.gz`，无需再次解压。随包标定仅供试跑，正式使用前和重新部署后请应用本机标定。
 
 USB 恢复时先让 BurnTool 等待连接，再上电。若手动向 `0x0F0000` 写入 `USB!` 进入恢复，完成后擦除该地址起的 64 KiB 扇区。
 
@@ -39,11 +41,13 @@ With an ARM hard-float cross-compiler, ROS 2 and packaging tools installed, buil
 ```sh
 source scripts/nano/env.sh
 JOBS=4 bash "$TIDESENSE_SDK/scripts/nano/build.sh" all
-(cd "$NANO_BUILD" && sha256sum -c tidesense-nano-nor.tar.gz.sha256 openvins-nano.tar.gz.sha256)
+(cd "$NANO_BUILD" && sha256sum -c tidesense-nano.tar.gz.sha256 tidesense-nano-nor.tar.gz.sha256 openvins-nano.tar.gz.sha256)
 ```
 
 ### Outputs and flashing
 
-Extract `install/nano/tidesense-nano-nor.tar.gz` and use the `image/nor_burn_table.xml` partition table to flash SPI NOR. Install `openvins-nano.tar.gz` with TideConfigurator and apply this board’s calibration before live use. Building alone leaves flash untouched.
+Extract `install/nano/tidesense-nano.tar.gz` and load `image/nor_burn_table.xml` in BurnTool to flash SPI NOR. Building alone leaves flash untouched. The build directory also retains the firmware-only archive `tidesense-nano-nor.tar.gz`.
+
+To run OpenVINS, boot with a FAT32 SD card inserted and upload the enclosed `openvins-nano.tar.gz` directly on the VIO deployment page in TideConfigurator. Keep the installer compressed. The bundled calibration is for trial runs. Apply your own board calibration before regular use and after each deployment.
 
 For USB recovery, start BurnTool in waiting mode before powering on. If you wrote `USB!` at `0x0F0000` to force recovery, erase the 64 KiB sector starting there after recovery.

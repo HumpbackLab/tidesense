@@ -49,7 +49,7 @@ ROS 2 通信按需启用，VIO 可独立运行。随包标定来自测试板，�
 
 ### TideSense Nano（单目，Hi3516CV610）
 
-按 [Nano 开发环境与镜像构建](scripts/nano/README.md) 生成 SPI NOR 固件和 OpenVINS 安装包。构建产物位于 `install/nano/`。
+按 [Nano 开发环境与镜像构建](scripts/nano/README.md) 生成发布包 `install/nano/tidesense-nano.tar.gz`。解压后用 `image/` 烧写 SPI NOR。如需 OpenVINS，请插入 SD 卡并启动设备，在 TideConfigurator 的「VIO 部署」页直接上传 `openvins-nano.tar.gz`。
 
 ### TideSense（双目，SG2002）
 

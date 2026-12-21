@@ -144,32 +144,35 @@ jobs:
   nano:
     needs: prepare
     runs-on: ubuntu-22.04
+    # The ARMv7 pose publisher needs the host ROS 2 IDL generators.
+    container: ros:humble-ros-base-jammy
     timeout-minutes: 360
     steps:
+      - name: Install Nano build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential git git-lfs curl ca-certificates cmake pkg-config file kmod \
+            python3-dev python3-venv python3-yaml bison flex bc autoconf automake gettext libtool patch \
+            libssl-dev libelf-dev libncurses-dev zlib1g-dev cpio u-boot-tools device-tree-compiler \
+            mtd-utils e2fsprogs fakeroot xz-utils zip unzip rsync xxd gawk bzip2 \
+            gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf libeigen3-dev qemu-user
+
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install Nano build dependencies
+      - name: Build Nano firmware and the OpenVINS installer
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential git git-lfs curl ca-certificates cmake pkg-config \
-            python3-venv python3-yaml bison flex bc autoconf automake gettext libtool patch \
-            libssl-dev libelf-dev libncurses-dev zlib1g-dev cpio u-boot-tools device-tree-compiler \
-            mtd-utils e2fsprogs fakeroot xz-utils zip unzip rsync xxd gawk bzip2 \
-            gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf qemu-user
-
-      - name: Build the Nano SPI NOR firmware
-        run: |
-          bash scripts/nano/setup.sh
-          bash scripts/nano/build.sh sdk
-          bash scripts/nano/build.sh image
+          bash scripts/nano/build.sh all
           cd install/nano
-          sha256sum --check tidesense-nano-nor.tar.gz.sha256
-          mv tidesense-nano-nor.tar.gz "$NANO_ASSET"
+          sha256sum --check tidesense-nano.tar.gz.sha256
+          tar -xOzf tidesense-nano.tar.gz openvins-nano.tar.gz | cmp - openvins-nano.tar.gz
+          mv tidesense-nano.tar.gz "$NANO_ASSET"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -205,6 +208,7 @@ jobs:
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF
           - **TideSense** 解压 \`$SD_ASSET\`，使用 balenaEtcher、dd 或 Win32 Disk Imager 将 \`.img\` 文件写入 SD 卡。
           - **TideSense Nano** 解压 \`$NANO_ASSET\`，在 BurnTool 中加载 \`image/nor_burn_table.xml\`，将同目录下的镜像烧写到 SPI NOR。
+          - **Nano OpenVINS（可选）** 插入 SD 卡并启动设备，在 TideConfigurator 的「VIO 部署」页直接上传解压得到的 \`openvins-nano.tar.gz\`，无需再次解压。
           EOF
           gh release create "$VERSION" \
             "release/$SD_ASSET" "release/$NANO_ASSET" \

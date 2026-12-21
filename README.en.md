@@ -51,7 +51,7 @@ The bundled calibration comes from the test board. Recalibrate when using differ
 
 ### TideSense Nano (monocular, Hi3516CV610)
 
-Follow the [Nano build guide](scripts/nano/README.md) to generate the SPI NOR firmware and OpenVINS package in `install/nano/`.
+Follow the [Nano build guide](scripts/nano/README.md) to create `install/nano/tidesense-nano.tar.gz`. Extract the archive and flash the SPI NOR firmware from `image/`. To use OpenVINS, boot with an SD card inserted and upload `openvins-nano.tar.gz` directly on the VIO deployment page in TideConfigurator.
 
 ### TideSense (stereo, SG2002)
 
