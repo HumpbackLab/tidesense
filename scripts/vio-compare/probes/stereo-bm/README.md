@@ -1,57 +1,35 @@
-# TideSense StereoBM A53 benchmark
+[English](#english)
 
-Independent stereo-depth benchmark: no VIO, IMU processing, ROS, IVE or TPU.
-Uses the existing static OpenCV 3.4.20 libraries with the NEON CPU baseline,
-GCC 11.3 `-O3 -mcpu=cortex-a53`, one OpenCV thread.
+# A53 双目深度基准测试
 
-## Build and prepare
-
-From the SDK root:
+用单线程 OpenCV StereoBM 测量 CPU 深度计算耗时。主机使用 640×400 原图的 Kalibr 等距模型标定文件生成校正映射，右图无需手动旋转。
 
 ```sh
 bash scripts/vio-compare/probes/stereo-bm/build.sh
-/usr/bin/python3 -S - <<'PY'
-import sys, runpy
-sys.path.insert(0, '/usr/lib/python3/dist-packages')
-sys.argv = ['prepare.py',
-    'cali/tidesense-stereo-yy-equi-20261011-231002/stereo-camchain.yaml',
-    'install/stereo-bm-a53']
-runpy.run_path('scripts/vio-compare/probes/stereo-bm/prepare.py', run_name='__main__')
-PY
+python3 scripts/vio-compare/probes/stereo-bm/prepare.py stereo-camchain.yaml install/stereo-bm-a53
 ```
 
-The map generator uses the original raw-image Kalibr pinhole/equidistant
-calibration, including the right camera's 180 degree installation. It computes
-fisheye stereo rectification at 320x200 and 640x400 with `balance=0`. Right-image
-rotation is folded into the fixed-point remap. Both raw inputs remain 640x400.
-The calibrated baseline is 49.667 mm. Rectified focal length is 139.987 px at
-320x200 or 279.974 px at 640x400.
-
-For positive disparities this rig requires using the physical right rectified
-view as the matcher reference. `rect0` and the depth images therefore refer to
-the rectified physical right camera; `rect1` is the rectified physical left.
-These labels do not change the dataset's left/right files.
-
-Copy `stereo_bm`, `maps-*.bin`, `maps.json` and `run-board.sh` to a board directory.
-Run on the board:
+将 `stereo_bm`、`maps-*.bin`、`maps.json` 和 `run-board.sh` 复制到板端同一目录。在该目录运行以下命令，参数二为双目 PGM 数据目录。
 
 ```sh
-sh /mnt/data/stereo-bm-bench-20261012/run-board.sh \
-  /mnt/data/stereo-bm-bench-20261012 \
-  /mnt/data/openvins-imu-bench-20261012-084638/input \
-  > /mnt/data/stereo-bm-bench-20261012/board-run.log 2>&1
+sh run-board.sh "$PWD" /mnt/data/openvins-imu-bench-20261012-084638/input
 ```
 
-Input is the existing lossless PGM export of `dataset-20261012-084638`, with
-885 synchronized pairs. No frames are dropped or repeated. The shell runs three
-configurations: 320x200/32 disparities, 640x400/64, 320x200/64, all with block 15.
+深度 PNG 以校正后的右相机为参考，单位为毫米，0 表示无效。见[测试结果](results/)和[复测说明](VALIDATION.md)。
 
-## 输出与实验
+## English
 
-计时 CSV 分别记录读取、校正、BM、毫米深度转换和整体处理；不含采集或 ROS 发布。
-深度 PNG 为 uint16 毫米，0 表示无效。`rect0` 是物理右相机校正视图，
-用于正视差匹配；不改原始左右文件含义。
+Benchmark CPU depth processing with single-threaded OpenCV StereoBM. On the host, generate maps from the Kalibr equidistant calibration for raw 640×400 images. The maps account for the right camera’s rotation.
 
-`build-opt.py` 生成独立的 stripe/wide/recompute 实验，默认均关闭；
-`profile-board.sh` 用于硬件 perf 采样。完整参数、计时口径与复测见
-[VALIDATION.md](VALIDATION.md)，既有报告保留在 [results/](results/)。
+```sh
+bash scripts/vio-compare/probes/stereo-bm/build.sh
+python3 scripts/vio-compare/probes/stereo-bm/prepare.py stereo-camchain.yaml install/stereo-bm-a53
+```
+
+Copy `stereo_bm`, `maps-*.bin`, `maps.json` and `run-board.sh` to one directory on the board. Run the following there, passing the stereo PGM directory as the second argument.
+
+```sh
+sh run-board.sh "$PWD" /mnt/data/openvins-imu-bench-20261012-084638/input
+```
+
+Depth PNGs use the rectified right camera as the reference. Values are in millimeters, with zero indicating invalid depth. See [results](results/) and [validation](VALIDATION.md).

@@ -1,51 +1,27 @@
-# TideSense VIO 对比工具
+[English](#english)
 
-为 VINS-Mono、VINS-Fusion、OpenVINS 提供 A53 无 ROS 回放适配，另有主机
-ov_SchurVINS 对照。上游版本锁定于 [sources.lock](sources.lock)，
-源码、依赖、数据及结果生成在忽略的 `install/vio-compare-20260924-121320/`。
+# VIO 对比工具
 
-## 构建
-
-先运行 `scripts/schurvins/build.sh` 准备静态 OpenCV/glog；比较所需 Ceres、
-Boost stage 也需就绪。然后在工程根目录执行：
+在 SDK 根目录用 `scripts/schurvins/build.sh` 准备静态依赖，确认 Ceres 和 Boost 已构建，再同步[锁定的源码](sources.lock)并选择目标。
 
 ```sh
 scripts/vio-compare/sync.sh
-scripts/vio-compare/build.sh mono
-scripts/vio-compare/build.sh fusion
 scripts/vio-compare/build.sh openvins
-scripts/vio-compare/build.sh ov-schurvins-host
 ```
 
-`sync.sh` 获取锁定版本并应用维护补丁，拒绝修改版本不符的源码。
-默认 `JOBS=2`，交叉工具链为 GCC 11.3 AArch64。适配代码保留各上游许可。
+`openvins`、`mono` 和 `fusion` 构建 A53 回放程序，`ov-schurvins-host` 用于[电脑端对照](ov-schurvins/README.md)。比较时使用相同的录制、标定和图像方向。
 
-## 标定与回放
+[实时运行](openvins/README-live.md) · [离线回放](openvins/README.md) · [实验探针](probes/) · [结果](VALIDATION.md)
 
-VINS-Mono 当前参数写在 `standalone/main.cpp`、`parameters.cpp`，更改后需重建。
-其他适配器可从 Kalibr 生成配置：
+## English
+
+Run `scripts/schurvins/build.sh` from the SDK root to prepare static dependencies. Build Ceres and Boost, then sync the [pinned sources](sources.lock) and choose a target.
 
 ```sh
-work=install/vio-compare-20260924-121320
-kalibr=cali/tidesense-imucam3-kalibr-20260924-101247
-python3 "$work/vins-fusion/generate_config.py" \
-  "$kalibr/imucam-camchain-imucam.yaml" "$kalibr/imucam-imu.yaml" \
-  "$work/vins-fusion/rotated" --rotate-right \
-  --board-output-path /mnt/data/vio-compare/vins-fusion/rotated
-python3 "$work/openvins/make_config.py" --kalibr-dir "$kalibr"
+scripts/vio-compare/sync.sh
+scripts/vio-compare/build.sh openvins
 ```
 
-TideSense 右相机倒装 180°；Fusion/OpenVINS 回放会旋转图像并使用匹配的虚拟相机参数。
-历史录像可能已有时间或 IMU 预处理，使用配套配置，避免重复补偿。
+`openvins`, `mono` and `fusion` build A53 replay programs. Use `ov-schurvins-host` for the [host comparison](ov-schurvins/README.md#english). Keep the recording, calibration and image orientation identical across runs.
 
-## 入口与默认值
-
-- [OpenVINS 实时与 ROS 2 位姿](openvins/README-live.md)、[离线回放](openvins/README.md)
-- [C906＋TPU LK](openvins/README-tpu.md)、[完整像素前端](openvins/README-frontend.md)
-- [ov_SchurVINS 主机对照](ov-schurvins/README.md)
-- [实验探针](probes/)、[历史性能与硬件可行性分析](VALIDATION.md)
-
-OpenVINS 默认 FP64、16×15 LK、失败点过滤。
-`OPENVINS_LK_WINDOW_16X15=OFF` / `OPENVINS_LK_FILTER_VALID=OFF` 可在构建时关闭对应优化。
-离线 `OPENVINS_SKIP_ACTIVE_VIZ=ON` 可跳过适配器不使用的可视化工作，默认 OFF。
-FP32、RANSAC 迭代上限等实验需显式启用，详见各探针 README。
+[Live VIO](openvins/README-live.md#english) · [Offline replay](openvins/README.md#english) · [Probes](probes/) · [Results](VALIDATION.md)
