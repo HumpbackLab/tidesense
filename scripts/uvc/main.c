@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 volatile sig_atomic_t ts_stopped;
 static void stop(int sig) { (void)sig; ts_stopped = 1; }
@@ -70,6 +71,9 @@ int main(int argc, char **argv) {
   free(src); return 2;
  }
  if (fast_events) {
+  if (access("/sys/module/cv181x_vi/parameters/tidesense_rearm_attempts_left", F_OK) ||
+      access("/sys/module/cv181x_vi/parameters/tidesense_rearm_attempts_right", F_OK))
+   fprintf(stderr, "events210: VI RAW queue recovery not detected. Update the full SG2002 firmware to avoid stalls.\n");
   maxpacket = 1024;
   if (!src->exposure_us) src->exposure_us = 500;
  }

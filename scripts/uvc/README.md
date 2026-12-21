@@ -27,6 +27,8 @@ cd /mnt/data/tidesense-uvc
 
 `./run.sh apply-profile events210` 使用 210 fps 固定曝光，适合光照充足的快速运动场景。临时切换不改变开机设置。
 
+如提示 VI 驱动需要升级，请更新完整的 SG2002 固件。
+
 ## IMU 数据
 
 保留原始 MJPEG 才能用 [decode.py](decode.py) 提取 IMU。USB 丢帧也会丢样本，请检查序号。[协议](protocol.c) · [档位验证](VALIDATION.md)
@@ -57,6 +59,8 @@ Run `./run.sh apply-profile events50` in the package directory and select 1280×
 ### High-speed stereo events
 
 `./run.sh apply-profile events210` uses fixed exposure at 210 fps for fast motion under bright light. Temporary profile changes leave boot settings intact.
+
+If you see a VI driver warning, update the full SG2002 firmware.
 
 ### IMU samples
 

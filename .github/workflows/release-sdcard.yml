@@ -126,6 +126,16 @@ jobs:
               test -s install/soc_sg2002_tidesense_arm64_sd/tidesense-sdcard.img
             '
 
+      - name: Check SG2002 RAW queue recovery in the staged VI driver
+        run: |
+          vi=install/soc_sg2002_tidesense_arm64_sd/rootfs/mnt/system/ko/cv181x_vi.ko
+          for eye in left right; do
+            if ! LC_ALL=C grep -aFq "tidesense_rearm_attempts_$eye" "$vi"; then
+              echo "::error::Missing VI RAW queue recovery for $eye camera. Rebuild with updated HumpbackLab/osdrv."
+              exit 1
+            fi
+          done
+
       - name: Compress the SD card image
         run: |
           image="install/soc_sg2002_tidesense_arm64_sd/tidesense-sdcard.img"
