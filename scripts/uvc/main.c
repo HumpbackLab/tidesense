@@ -70,6 +70,11 @@ int main(int argc, char **argv) {
   free(src); return 2;
  }
  if (fast_events) {
+  /* Both sensors become slaves if the backend sees a PWM request, even "0".
+     events210 always uses the right sensor as the sync source. */
+  if (unsetenv("TIDESENSE_SOC_PWM")) {
+   perror("events210 sensor sync"); free(src); return 1;
+  }
   maxpacket = 1024;
   if (!src->exposure_us) src->exposure_us = 500;
  }
