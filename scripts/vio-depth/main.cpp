@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pipeline.hpp"
+#ifdef C906_DEPTH
+#include "host.hpp"
+#endif
 #include "depth_ros.hpp"
 #include "live_camera.hpp"
 #include "live_imu.hpp"
 #include "imu_intrinsics.hpp"
 #include <svo/schur_vins.h>
-#include <svo/frame_handler_stereo.h>
+#include "stereo_options.hpp"
 #include <svo/imu_handler.h>
-#include <svo/initialization.h>
-#include <svo/reprojector.h>
 #include <svo/stereo_triangulation.h>
-#include <svo/direct/depth_filter.h>
-#include <svo/direct/feature_detection.h>
 #include <svo/tracker/feature_tracker.h>
 #include <svo/common/frame.h>
 #include <glog/logging.h>
@@ -45,8 +44,12 @@ struct DepthResult { SadResult sad;cv::Mat reference,depth;PipelineTiming timing
 // Exactly one outstanding immutable capture. There is no second camera consumer
 // and no lookup of a 'latest' depth/pose when joining results.
 class DepthWorker {
-  struct Job { std::array<cv::Mat,2> filtered;PipelineTiming timing;std::promise<DepthResult> promise; };
+  struct Job { std::array<cv::Mat,2> images;PipelineTiming timing;std::promise<DepthResult> promise; };
+#ifdef C906_DEPTH
+  C906Depth pipeline_;
+#else
   DepthPipeline pipeline_;
+#endif
   std::mutex mutex_;
   std::condition_variable wake_;
   std::shared_ptr<Job> next_;
@@ -59,17 +62,34 @@ class DepthWorker {
       std::shared_ptr<Job> job;
       { std::unique_lock<std::mutex> lock(mutex_);wake_.wait(lock,[this]{return stop_ || bool(next_);});
         if(!next_) return;job=std::move(next_); }
-      try { DepthResult result;result.timing=job->timing;result.reference=job->filtered[0];
-        result.sad=pipeline_.match(job->filtered,result.timing);
+      try { DepthResult result;result.timing=job->timing;
+#ifdef C906_DEPTH
+        result.depth=pipeline_.compute(job->images[0],job->images[1],result.timing);
+#else
+        result.reference=job->images[0];
+        result.sad=pipeline_.match(job->images,result.timing);
+#endif
         result.end=now();job->promise.set_value(std::move(result)); }
       catch(...) { job->promise.set_exception(std::current_exception()); }
     }
   }) {}
   ~DepthWorker() { { std::lock_guard<std::mutex> lock(mutex_);stop_=true; }wake_.notify_one();thread_.join(); }
   const DepthIntrinsics& intrinsics() const { return pipeline_.intrinsics(); }
-  void finish(DepthResult& result) { result.depth=pipeline_.finish(result.sad,result.reference,result.timing);result.end=now(); }
+  void finish(DepthResult& result) {
+#ifndef C906_DEPTH
+    result.depth=pipeline_.finish(result.sad,result.reference,result.timing);
+    result.end=now();
+#else
+    (void)result;
+#endif
+  }
   std::future<DepthResult> submit(const LivePair& pair) {
-    auto job=std::make_shared<Job>();job->filtered=pipeline_.prepare(pair.left,pair.right,job->timing);
+    auto job=std::make_shared<Job>();
+#ifdef C906_DEPTH
+    job->images={pair.left,pair.right};
+#else
+    job->images=pipeline_.prepare(pair.left,pair.right,job->timing);
+#endif
     auto future=job->promise.get_future();
     { std::lock_guard<std::mutex> lock(mutex_);if(next_) throw std::runtime_error("Depth queue overflow");next_=job; }
     wake_.notify_one();return future;
@@ -80,7 +100,13 @@ int main(int argc,char** argv) try {
   const auto bin=executableDirectory();
   std::string calibration=bin+"/../calibration.yaml",ini=bin+"/../sensor_cfg.ini";
   std::string helper=bin+"/schurvins_camera",device="auto",profile_path;
-  unsigned features=60,seeds=90,keyframes=3,window=3,detector_min=1,fast_threshold=15;
+  StereoVioOptions options(true);
+  auto& features = options.reproj.max_n_features_per_frame;
+  auto& seeds = options.depth.max_n_seeds_per_frame;
+  auto& keyframes = options.base.max_n_kfs;
+  auto& window = options.base.window_size_;
+  auto& detector_min = options.detector.min_level;
+  auto& fast_threshold = options.detector.threshold_primary;
   uint64_t limit=0;bool no_ros=false;
   if(const char* s=std::getenv("TIDESENSE_VIO_DEPTH_PROFILE")) profile_path=s;
   for(int i=1;i<argc;++i) {
@@ -103,12 +129,12 @@ int main(int argc,char** argv) try {
     else if(option=="--camera-helper") helper=value;
     else if(option=="--imu") device=value;
     else if(option=="--frames") limit=integer(value);
-    else if(option=="--detector-min-level") detector_min=unsigned(std::min<uint64_t>(integer(value),UINT32_MAX));
-    else if(option=="--fast-threshold") fast_threshold=unsigned(std::min<uint64_t>(integer(value),UINT32_MAX));
-    else if(option=="--features") features=unsigned(std::min<uint64_t>(integer(value),UINT32_MAX));
-    else if(option=="--seeds") seeds=unsigned(std::min<uint64_t>(integer(value),UINT32_MAX));
-    else if(option=="--keyframes") keyframes=unsigned(std::min<uint64_t>(integer(value),UINT32_MAX));
-    else if(option=="--window") window=unsigned(std::min<uint64_t>(integer(value),UINT32_MAX));
+    else if(option=="--detector-min-level") detector_min=int(std::min<uint64_t>(integer(value),INT32_MAX));
+    else if(option=="--fast-threshold") fast_threshold=int(std::min<uint64_t>(integer(value),INT32_MAX));
+    else if(option=="--features") features=int(std::min<uint64_t>(integer(value),INT32_MAX));
+    else if(option=="--seeds") seeds=int(std::min<uint64_t>(integer(value),INT32_MAX));
+    else if(option=="--keyframes") keyframes=int(std::min<uint64_t>(integer(value),INT32_MAX));
+    else if(option=="--window") window=int(std::min<uint64_t>(integer(value),INT32_MAX));
     else if(option=="--profile") profile_path=value;
     else throw std::runtime_error("Unknown option: "+option);
   }
@@ -132,14 +158,12 @@ int main(int argc,char** argv) try {
   auto imu=std::make_shared<svo::ImuHandler>(imu_cal,svo::ImuHandler::loadInitializationFromFile(calibration),svo::IMUHandlerOptions());
   int64_t camera_offset=yaml["live_camera_time_offset_ns"]?yaml["live_camera_time_offset_ns"].as<int64_t>():0;
   if(camera_offset < -1000000000LL || camera_offset > 1000000000LL) throw std::runtime_error("Camera offset exceeds one second");
-  svo::BaseOptions base;base.use_imu=true;base.max_n_kfs=keyframes;base.window_size_=window;base.quality_min_fts=20;
-  base.img_align_max_level=3;base.img_align_min_level=1;base.trace_statistics=false;
-  svo::DetectorOptions detector;detector.cell_size=25;detector.detector_type=svo::DetectorType::kFast;detector.threshold_primary=fast_threshold;detector.min_level=detector_min;
-  svo::ReprojectorOptions reproj;reproj.cell_size=25;reproj.max_n_features_per_frame=features;
-  svo::DepthFilterOptions depth;depth.use_threaded_depthfilter=false;depth.max_n_seeds_per_frame=seeds;
-  svo::InitializationOptions init;init.init_type=svo::InitializerType::kStereo;init.init_min_features=20;
-  svo::FrameHandlerStereo vio(base,depth,detector,init,svo::StereoTriangulationOptions(),reproj,svo::FeatureTrackerOptions(),cams);
+  svo::FrameHandlerStereo vio(options.base, options.depth, options.detector, options.init,
+      svo::StereoTriangulationOptions(), options.reproj, svo::FeatureTrackerOptions(), cams);
   vio.setImuHandler(imu);vio.start();
+#ifdef C906_DEPTH
+  std::cerr << "Depth backend: C906 FreeRTOS + TPU (exclusive)\n";
+#endif
   DepthWorker worker(calibration);
   std::unique_ptr<DepthRos> ros;
   if(!no_ros) ros.reset(new DepthRos(worker.intrinsics(),true));
@@ -193,8 +217,8 @@ int main(int argc,char** argv) try {
     if(attitude) vio.addImageBundle({pair.left,pair.right},t);
     uint64_t vio_end=now();double vio_cpu=(now(CLOCK_THREAD_CPUTIME_ID)-cpu_begin)*1e-6;
     VisualPose pose;auto f=vio.getLastFrames();bool imu_ready=f && f->imu_ready_;
-    if(attitude && f && imu_ready && vio.stage()==svo::Stage::kTracking &&
-        vio.trackingQuality()!=svo::TrackingQuality::kInsufficient && uint64_t(f->getMinTimestampNanoseconds())==t) {
+    // Never attach a previous pose to the current depth image.
+    if(attitude && f && options.tracking(vio) && uint64_t(f->getMinTimestampNanoseconds())==t) {
       auto T=f->get_T_W_B();auto p=T.getPosition();auto q=T.getEigenQuaternion();
       if(!p.allFinite() || !q.coeffs().allFinite()) throw std::runtime_error("Nonfinite VIO pose");
       pose.valid=true;for(int i=0;i<3;++i) pose.p[i]=p[i];for(int i=0;i<4;++i) pose.q[i]=q.coeffs()[i];++tracked;

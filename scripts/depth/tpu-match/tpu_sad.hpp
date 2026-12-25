@@ -3,6 +3,11 @@
 #include <opencv2/core.hpp>
 #include <memory>
 #include <array>
+#include <vector>
+
+// Generate commands without opening the Linux TPU device.
+std::vector<uint8_t> stereoPoolCommands(int channels,int rows);
+std::vector<uint8_t> stereoSadCommands(int channels,int rows,int columns,bool sgm=false);
 
 // Experimental integer SAD + winner-takes-all kernel, not a full StereoBM replacement.
 // Inputs: prefiltered mono8 in [0,62]. Valid output: x >= D-1+7, y >= 7,

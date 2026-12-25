@@ -40,6 +40,7 @@ TideSense 系列视觉惯性里程计（VIO）有双目版 **TideSense** 和单�
 | 210 fps 高速双目模拟事件 | [events210](scripts/uvc/README.md#高速双目模拟事件) |
 | 毫米深度与 CameraInfo | [深度](scripts/depth/README.md) |
 | 共享帧 VIO 与 TPU 深度 | [联合模式](scripts/vio-depth/README.md) |
+| C906 + TPU 双目深度与 A53 VIO（实验） | [C906 深度](scripts/c906-depth/README.md) |
 | 网页预览与设置 | [TideConfigurator](https://github.com/HumpbackLab/tide_configurator) |
 | 性能采样与硬件卸载实验 | [perf](scripts/perf/README.md)、[对比工具](scripts/vio-compare/README.md) |
 

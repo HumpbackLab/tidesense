@@ -22,13 +22,9 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <yaml-cpp/yaml.h>
-#include <svo/frame_handler_stereo.h>
+#include "stereo_options.hpp"
 #include <svo/imu_handler.h>
-#include <svo/initialization.h>
-#include <svo/reprojector.h>
 #include <svo/stereo_triangulation.h>
-#include <svo/direct/depth_filter.h>
-#include <svo/direct/feature_detection.h>
 #include <svo/tracker/feature_tracker.h>
 #include <svo/common/frame.h>
 
@@ -217,29 +213,9 @@ int main(int argc, char** argv) {
     int64_t camera_offset_ns = camera && yaml["live_camera_time_offset_ns"] ? yaml["live_camera_time_offset_ns"].as<int64_t>() : 0;
     if (camera_offset_ns < -1000000000LL || camera_offset_ns > 1000000000LL)
       throw std::runtime_error("live_camera_time_offset_ns must be within +/-1 second");
-    svo::BaseOptions base;
-    base.use_imu = use_imu;
-    base.max_n_kfs = 5;
-    base.window_size_ = 4;
-    base.quality_min_fts = 20;
-    base.img_align_max_level = 3;
-    base.img_align_min_level = 1;
-    base.trace_statistics = false;
-    svo::DetectorOptions detector;
-    detector.cell_size = 25;
-    detector.detector_type = svo::DetectorType::kFast;
-    detector.threshold_primary = 10;
-    svo::ReprojectorOptions reproj;
-    reproj.cell_size = detector.cell_size;
-    reproj.max_n_features_per_frame = 120;
-    svo::DepthFilterOptions depth;
-    depth.use_threaded_depthfilter = false;
-    depth.max_n_seeds_per_frame = 240;
-    svo::InitializationOptions init;
-    init.init_type = svo::InitializerType::kStereo;
-    init.init_min_features = 20;
-    svo::FrameHandlerStereo vio(base, depth, detector, init,
-        svo::StereoTriangulationOptions(), reproj, svo::FeatureTrackerOptions(), cams);
+    const StereoVioOptions options(use_imu);
+    svo::FrameHandlerStereo vio(options.base, options.depth, options.detector, options.init,
+        svo::StereoTriangulationOptions(), options.reproj, svo::FeatureTrackerOptions(), cams);
     if (imu) vio.setImuHandler(imu);
     vio.start();
     std::unique_ptr<VioRecording> recording;
@@ -261,11 +237,6 @@ int main(int argc, char** argv) {
     }
     std::ofstream prediction_csv;
     uint64_t predicted_count = 0;
-    const char* health_option = std::getenv("SCHUR_HEALTH_GATE");
-    if (health_option && std::string(health_option) != "0" &&
-        std::string(health_option) != "1")
-      throw std::runtime_error("SCHUR_HEALTH_GATE must be 0 or 1");
-    const bool health_gate = health_option && std::string(health_option) == "1";
     const char* prediction_option = std::getenv("SCHUR_PREDICTION");
     if (prediction_option && std::string(prediction_option) != "0" && std::string(prediction_option) != "1")
       throw std::runtime_error("SCHUR_PREDICTION must be 0 or 1");
@@ -465,9 +436,7 @@ int main(int argc, char** argv) {
       const auto vio_end = std::chrono::steady_clock::now();
       const uint64_t mono_end = profile.is_open() ? clockNs(CLOCK_MONOTONIC) : 0;
       const uint64_t cpu_end = profile.is_open() ? clockNs(CLOCK_PROCESS_CPUTIME_ID) : 0;
-      const bool tracking_healthy = vio.stage() == svo::Stage::kTracking &&
-        (!health_gate ||
-         vio.trackingQuality() != svo::TrackingQuality::kInsufficient);
+      const bool tracking_healthy = options.tracking(vio);
       if (profile.is_open()) profile << frames << ',' << t << ',' << mono_begin << ',' << mono_end
         << ',' << cpu_end-cpu_begin << ',' << tracking_healthy << '\n';
       if (timings.is_open()) timings << frames << ',' << t << ',' << std::setprecision(12)

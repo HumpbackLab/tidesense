@@ -41,6 +41,7 @@ Use the native 640×400 mode for both calibration and live OpenVINS. See [tide_c
 | Simulated stereo events at 210 fps | [events210](scripts/uvc/README.md#高速双目模拟事件) |
 | Depth in millimeters and CameraInfo | [Depth](scripts/depth/README.md) |
 | VIO and TPU depth from shared frames | [Combined mode](scripts/vio-depth/README.md) |
+| C906 + TPU depth with A53 VIO (experimental) | [C906 depth (Chinese)](scripts/c906-depth/README.md) |
 | Browser preview and settings | [TideConfigurator](https://github.com/HumpbackLab/tide_configurator/blob/master/README.en.md) |
 | Performance profiling and hardware offload experiments | [perf](scripts/perf/README.md), [Comparison tools](scripts/vio-compare/README.md) |
 

@@ -25,13 +25,13 @@ python3 scripts/vio-depth/receive.py --seconds 30 --require-tracking --output /t
 ```
 
 - `/tidesense/pose` 是 `odom` 下的机体位姿。仅跟踪有效时发布。
-- `/tidesense/tracking` 为尽力传输的 `std_msgs/Bool`。初始化、退出跟踪或缺少同帧位姿时发送 false，深度和内参继续发布。此消息没有时间戳，不参与配对。跟踪质量为 `Insufficient` 时也会发送 false，并暂停发布位姿。
+- `/tidesense/tracking` 为尽力传输的 `std_msgs/Bool`。初始化、退出跟踪或缺少同帧位姿时发送 false，深度和内参继续发布。此消息没有时间戳，不参与配对。在 `Tracking` 阶段，`Insufficient` 默认不影响位姿发布。与普通 VIO 一样，可显式设置 `SCHUR_HEALTH_GATE=1` 过滤低质量帧。
 
 - `/tidesense/depth/image_raw` 是 320×200 的 `16UC1` 毫米深度图，0 表示无效。
 
 - `/tidesense/depth/camera_info` 提供校正后的内参。融合位姿时需使用机体到 `depth_optical_frame` 的外参。
 
-目标频率为 20 Hz。联合模式降低了特征数和窗口大小，轨迹精度仍待验证。见[板测记录](VALIDATION.md)。
+联合模式与普通 VIO 共用默认配置，120 个特征、240 个种子、5 个关键帧、窗口 4，FAST 从第 0 层开始，阈值 10。目标频率为 20 Hz，轨迹精度仍待验证。见[板测记录](VALIDATION.md)。
 
 ## English
 
@@ -58,10 +58,10 @@ python3 scripts/vio-depth/receive.py --seconds 30 --require-tracking --output /t
 ```
 
 - `/tidesense/pose` gives the body pose in `odom`. It is published only during valid tracking.
-- `/tidesense/tracking` carries an unstamped best-effort Bool. It reports false during initialization, after leaving tracking, or when the current pose is missing. Depth and camera info continue. An `Insufficient` quality rating also suppresses the pose and reports false.
+- `/tidesense/tracking` carries an unstamped best-effort Bool. It reports false during initialization, after leaving tracking, or when the current pose is missing. Depth and camera info continue. As with standalone VIO, an `Insufficient` quality rating during `Tracking` suppresses the pose only if you set `SCHUR_HEALTH_GATE=1`.
 
 - `/tidesense/depth/image_raw` contains 320×200 `16UC1` depth in millimeters. Zero means invalid.
 
 - `/tidesense/depth/camera_info` provides rectified intrinsics. Combining poses and depth requires the extrinsic transform between the body and `depth_optical_frame`.
 
-The target rate is 20 Hz. Trajectory accuracy with the reduced feature count and window size is still unverified. See [board tests](VALIDATION.md).
+Joint and standalone VIO share the same defaults with 120 features, 240 seeds, 5 keyframes, a window of 4 and FAST starting at level 0 with threshold 10. The target rate is 20 Hz. Trajectory accuracy is still unverified. See [board tests](VALIDATION.md).

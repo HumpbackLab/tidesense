@@ -23,6 +23,8 @@ class StereoDepth {
   cv::Mat compute(const cv::Mat& left, const cv::Mat& right, DepthTiming* timing = nullptr);
   // half_input=true maps TPU 2x2 area-reduced pixels back to calibration coordinates.
   std::array<cv::Mat,2> rectify(const cv::Mat& left, const cv::Mat& right, bool fast_reduced = true);
+  const cv::Mat& coordinates(int camera) const { return map1_[camera]; }
+  const cv::Mat& fractions(int camera) const { return map2_[camera]; }
   const cv::Mat& valid(int camera) const { return valid_[camera]; }
   // Exposed for metric-depth and invalid-pixel verification.
   static cv::Mat millimetres(const cv::Mat& disparity, double fx_baseline,

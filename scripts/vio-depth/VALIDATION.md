@@ -1,5 +1,9 @@
 # 联合模式板端验证
 
+## 与普通 VIO 对齐后的跟踪回归
+
+Linux TPU 联合模式运行 `./run.sh --frames 120 --profile /tmp/joint.csv`，使用共享默认配置。板端使用 Cyclone DDS，主机使用 ROS 2 Humble 和 Fast DDS，`ROS_DOMAIN_ID=43`。处理的 120 帧均处于 `Tracking` 阶段，质量为 `Good`。主机收到 120 组同帧深度、内参和位姿，0 次跟踪中断，0 个校验错误。板端处理频率 18.26 Hz，跳过了 11 帧待处理图像。低质量帧的发布行为另见 [C906 联合模式回归](../c906-depth/VALIDATION.md)。
+
 ## 2026-12-25 原生 ROS 2（对齐前）
 
 TideSense SG2002 通过 USB RNDIS 直连 ROS 2 Humble，Cyclone DDS 自动发现，`ROS_DOMAIN_ID=32`。Linux TPU 联合模式使用 120 个特征、240 个种子、5 个关键帧、窗口 4、FAST 7。主机收到 160/160 张深度图（16.66 Hz），138 个有效位姿全部与深度及内参配对（14.56 Hz）。跟踪状态为 138 次有效、22 次无效。接收脚本报告 0 个校验错误。结果仅反映本次场景与通信链路。

@@ -1,5 +1,8 @@
 /* Included by the temporary FreeRTOS command task. No Linux TPU execution. */
 #include "shared.h"
+#ifdef TIDESENSE_C906_DEPTH
+#include "../../../c906-depth/shared.h"
+#endif
 #if defined(FRONT_PROFILE) || defined(FRONT_TPU_BASE_CACHE)
 #include "../c906-frontend/front_detail.h"
 #endif
@@ -97,7 +100,11 @@ static int probe_execute_at(struct tpu_probe_control *ctl, uintptr_t base, unsig
         uint64_t start;
         uint32_t r;
         uintptr_t dma_start = base + dma_off;
-        if (!nd || nd > 512 || nt > 512 ||
+        unsigned max_tiu = 512;
+#ifdef TIDESENSE_C906_DEPTH
+        if (ctl->operation == DEPTH_OPERATION) max_tiu = 4096;
+#endif
+        if (!nd || nd > 512 || nt > max_tiu ||
             ((uintptr_t)d->offset_tdma << 6) < dma_start ||
             ((uintptr_t)d->offset_tdma << 6) + nd*64u > dma_start + ctl->dmabuf_bytes ||
             (nt && (((uintptr_t)d->offset_tiu << 8) < dma_start ||
@@ -176,6 +183,10 @@ static int probe_execute_at(struct tpu_probe_control *ctl, uintptr_t base, unsig
 #include "../c906-frontend/front_firmware.h"
 #endif
 
+#ifdef TIDESENSE_C906_DEPTH
+#include "../../../c906-depth/firmware.h"
+#endif
+
 static void c906_tpu_probe(uintptr_t base)
 {
     struct tpu_probe_control *ctl = (void *)base;
@@ -185,6 +196,9 @@ static void c906_tpu_probe(uintptr_t base)
     inv_dcache_range(base, TPU_PROBE_CONTROL_BYTES);
     if (ctl->magic != TPU_PROBE_MAGIC || ctl->version != TPU_PROBE_VERSION)
         return;
+#ifdef TIDESENSE_C906_DEPTH
+    if (ctl->operation == DEPTH_OPERATION) { depth_process(base);return; }
+#endif
     if (ctl->operation == TPU_PROBE_CLOCK) {
         ctl->run_ticks[0] = probe_clock();
         ctl->status = 0;ctl->completed = 1;

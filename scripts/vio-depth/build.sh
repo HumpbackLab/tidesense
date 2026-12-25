@@ -32,7 +32,7 @@ package_depth_runtime "$out" "$out/bin/tidesense_vio_depth"
 {
   printf 'MODE=vio-depth\nSOURCE=%s\n' "$(git -C "$sdk/SchurVINS" rev-parse HEAD)"
   printf '%s\n' "CAMERA=OV9281_640x400_FSIN_20Hz" "VIO=SchurVINS_A53" "DEPTH=TPU_AREA_320x200_SAD32_15x15"
-  printf '%s\n' "IMU=SC7U22_200Hz_raw_si" "ROS_BACKEND=native-dds" "VIO_BUDGET=features60_seeds90_keyframes3_window3_detector_level1_FAST15" "CAMERA_CACHE_DEFAULT=1"
+  printf '%s\n' "IMU=SC7U22_200Hz_raw_si" "ROS_BACKEND=native-dds" "VIO_BUDGET=features120_seeds240_keyframes5_window4_detector_level0_FAST10" "CAMERA_CACHE_DEFAULT=1"
   for opt in HALFSAMPLE ZMSSD FAST10 ALIGN2D ALIGN2D_HESSIAN WARP_AFFINE; do
     key="SCHUR_OPT_${opt}_NEON";printf '%s=%s\n' "$key" "${!key:-ON}"
   done
