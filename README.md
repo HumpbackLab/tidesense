@@ -16,7 +16,7 @@ TideSense 系列视觉惯性里程计（VIO）有双目版 **TideSense** 和单�
 | 硬件同步 | 每 10 次 IMU 中断触发一次双目 FSIN，标称 20 Hz 或 20.8 Hz | 每 10 次陀螺仪中断触发一次 FSIN，标称 20.8 Hz |
 | 存储 | 纯 SD 卡启动，无需 SPI NOR/NAND | SPI NOR 启动，SD 卡存放录制数据和 OpenVINS |
 | USB RNDIS | `192.168.123.99` | `192.168.123.98` |
-| 开源硬件 | [TideSense 硬件设计](https://oshwhub.com/brics-hospital-drone-team/project_hpetjiuj)（CC BY-NC-SA 4.0） | [TideSense Nano 硬件设计](https://oshwhub.com/brics-hospital-drone-team/project_cqhtaoym) (CC BY-NC-SA 4.0) |
+| 开源硬件 | [TideSense 硬件设计](https://oshwhub.com/brics-hospital-drone-team/project_hpetjiuj) | [TideSense Nano 硬件设计](https://oshwhub.com/brics-hospital-drone-team/project_cqhtaoym) |
 
 双目版左右相机的 I²C 7 位地址分别为 `0x10` 和 `0x60`，MIPI 分别使用 2 条和 1 条数据通道，右相机倒装 180°。引脚见 [pin.md](pin.md)，手册见 [文档仓库](https://github.com/HumpbackLab/tidesense_docs)。
 
@@ -106,3 +106,7 @@ for project in ET.parse(sys.argv[1]).getroot().findall("project"):
 PYCODE
 )
 ```
+
+## 社区交流
+
+[加入 Discord](https://discord.gg/QAdBP3ePCn) · QQ 群号 `783409901`
