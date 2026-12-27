@@ -16,7 +16,7 @@ This repository provides the board SDK, sensor drivers, calibration, recording, 
 | Hardware sync | One stereo FSIN trigger every 10 IMU interrupts, nominally 20 Hz or 20.8 Hz | One FSIN trigger every 10 gyroscope interrupts, nominally 20.8 Hz |
 | Storage | Boots from SD without SPI NOR/NAND | Boots from SPI NOR and stores recordings and OpenVINS on the SD card |
 | USB RNDIS | `192.168.123.99` | `192.168.123.98` |
-| Open hardware | [TideSense design](https://oshwhub.com/brics-hospital-drone-team/project_hpetjiuj) (CC BY-NC-SA 4.0) | [TideSense Nano design](https://oshwhub.com/brics-hospital-drone-team/project_cqhtaoym) (CC BY-NC-SA 4.0) |
+| Open hardware | [TideSense design](https://oshwhub.com/brics-hospital-drone-team/project_hpetjiuj) | [TideSense Nano design](https://oshwhub.com/brics-hospital-drone-team/project_cqhtaoym) |
 
 On the stereo board, the left camera uses 7-bit I²C address `0x10` and two MIPI lanes. The right camera uses `0x60` and one MIPI lane and is mounted upside down (180°).
 See [pin.md](pin.md) for pin assignments and the [documentation repository](https://github.com/HumpbackLab/tidesense_docs) for manuals.
@@ -112,3 +112,7 @@ for project in ET.parse(sys.argv[1]).getroot().findall("project"):
 PYCODE
 )
 ```
+
+## Community
+
+[Join Discord](https://discord.gg/QAdBP3ePCn) · QQ group `783409901`
