@@ -6,6 +6,8 @@ namespace runtime {
 class Neuron;
 // Worker-thread status. A ping alone does not prove offload.
 bool offloadActive() noexcept;
+bool imageOffloadActive() noexcept;
+bool tensorDmaActive() noexcept;
 // Call on the inference thread when the module stops, before restarting it.
 void releaseOffload() noexcept;
 // A null grid denotes an align_corners resize. False asks the original

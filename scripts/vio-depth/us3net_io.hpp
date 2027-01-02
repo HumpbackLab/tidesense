@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "../c906-us3net/shared.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -55,13 +56,11 @@ class Encoder {
 };
 
 class DepthTable {
-  struct alignas(8) Entry {
-    uint16_t mm,lo,hi;
-  };
+
   // Every positive BF16 disparity in [1/256,320] is tabulated exactly.
   // Other FP32 models retain the scalar path without truncation.
-  static constexpr unsigned first=0x3b80,last=0x43a0;
-  Entry entries[last-first+1];
+  static constexpr unsigned first=US3_LUT_FIRST,last=US3_LUT_LAST;
+  alignas(8) us3_entry entries[last-first+1];
   const double scale;
   uint16_t mm(double d) const {
     const double z=scale/d;
@@ -73,10 +72,12 @@ class DepthTable {
       uint32_t bits=i<<16;
       float d;
       std::memcpy(&d,&bits,sizeof(d));
-      entries[i-first]={mm(d),uint16_t(d),uint16_t(std::ceil(d))};
+      entries[i-first]={mm(d),uint16_t(d),uint16_t(std::ceil(d)),0};
     }
   }
 
+  const us3_entry* table() const { return entries; }
+  double factor() const { return scale; }
   void convert(const float* disp,const uint8_t* ref,const uint8_t* target,uint16_t* out) const {
     for (int x=0;x<width;++x) {
       if (!ref[x]) { out[x]=0; continue; }

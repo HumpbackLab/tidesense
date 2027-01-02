@@ -33,7 +33,7 @@ python3 scripts/vio-depth/receive.py --seconds 30 --require-tracking --require-h
 
 ### 双目 AI 深度
 
-双目深度只运行 US³Net，不调用传统 SAD、SGM 或近距 StereoBM。模型含 12,102 个参数，使用 KITTI 权重。它在网络内部比较左右图特征并预测像素视差。VIO 仍使用原始双目和 IMU。深度线程处理 320×200 校正图，将正视差参考图送入 `left`（这台板为物理右相机），另一幅送入 `right`。两路灰度复制为三通道，按 ImageNet 均值和标准差归一化后在顶部补 8 行零。输出裁去这 8 行，按 `深度毫米 = 校正焦距像素 × 基线毫米 / 视差像素` 转换。Linux TPU 运行 8 个 BF16 子图，C906 可接管 5 次插值和 2 次采样。A53 负责图像校正、输入输出转换、调度及原生 ROS 2 发布。未启用或无法使用 C906 时，A53 执行这 7 个算子。
+双目深度只运行 US³Net，不调用传统 SAD、SGM 或近距 StereoBM。模型含 12,102 个参数，使用 KITTI 权重。它在网络内部比较左右图特征并预测像素视差。VIO 仍使用原始双目和 IMU。深度线程处理 320×200 校正图，将正视差参考图送入 `left`（这台板为物理右相机），另一幅送入 `right`。两路灰度复制为三通道，按 ImageNet 均值和标准差归一化后在顶部补 8 行零。输出裁去这 8 行，按 `深度毫米 = 校正焦距像素 × 基线毫米 / 视差像素` 转换。Linux TPU 运行 8 个 BF16 子图，C906 可接管双目校正、5 次插值、2 次采样及视差到毫米的转换。Linux TPU 的 TDMA 负责大张量搬运。A53 保留降采样、输入编码、调度及原生 ROS 2 发布。未启用或无法使用 C906 时，A53 执行相应的计算。
 
 重复或纯色输入、无效视差和投影越界会得到 0。弱纹理、反光、遮挡和近处视野不重叠仍可能产生错误距离。模型没有输出置信度。不要把非零深度直接当作可靠距离，也不要把无效区域当作可通行空间。
 
@@ -41,7 +41,7 @@ python3 scripts/vio-depth/receive.py --seconds 30 --require-tracking --require-h
 
 Native ROS 2 SchurVINS includes optional stereo depth. Build with `SCHUR_BUILD_DEPTH=ON` after [exporting the model](#model) or setting `TIDESENSE_US3NET_MODEL`. Deploy the single native DDS package with device calibration. See [module controls](../schurvins/modules/README.md#english) for runtime enable, stop and rate changes. The existing VIO process owns the camera, IMU and pose publication. A bounded worker queue drops stale inputs under load.
 
-The Linux TPU runs the BF16 network. An optional [C906 firmware](../c906-us3net/FIRMWARE.md) handles five interpolation and two grid sampling operators. Without it, the A53 executes these operators. US³Net estimates disparity from rectified stereo features. Depth in millimeters is rectified focal length in pixels times baseline in millimeters divided by disparity. The network has no confidence output. Zero means unknown. Occlusion and weak texture may still produce erroneous nonzero distances.
+The Linux TPU runs the BF16 network. An optional [C906 firmware](../c906-us3net/FIRMWARE.md) handles stereo rectification, five interpolation and two grid sampling operators, and conversion from disparity to millimeters. Large tensors are transferred by the Linux TPU driver using TDMA. Without the firmware, the A53 executes these operators. US³Net estimates disparity from rectified stereo features. Depth in millimeters is rectified focal length in pixels times baseline in millimeters divided by disparity. The network has no confidence output. Zero means unknown. Occlusion and weak texture may still produce erroneous nonzero distances.
 
 The receiver above checks the 320×200 `16UC1` image, rectified camera info and visual pose by exact acquisition stamp. Pass `--predicted` to check high-rate IMU poses separately. See [board results](VALIDATION.md).
 

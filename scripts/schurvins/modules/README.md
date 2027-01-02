@@ -34,6 +34,14 @@ cd /mnt/data/schurvins-gcc11-native-dds
 - 深度发布至 `/tidesense/depth/image_raw`（320×200，16UC1，毫米，0 表示无效）和 `/tidesense/depth/camera_info`。图像和内参共用采集时间。跟踪丢失期间深度仍可用，内部同帧位姿被标记为无效。需要和 ROS 视觉位姿按原始时间戳精确配对时，使用 `SCHUR_PREDICTION=0`。高频 IMU 预测位姿有自己的时间戳。
 - 模型推理和发布均在 VIO 线程之外。输入和输出各自最多保留一个待处理项，过载时优先新帧。状态里的 `actual_hz` 统计推理完成频率，`queued` 表示发布线程接受的帧数，接收频率需在订阅端另测。使用 `SCHUR_DEPTH_PROFILE_CSV=/tmp/depth.csv` 记录原始帧号、时戳、线程 CPU 毫秒和各处理阶段耗时。`latency_ms` 从左目原始采集时间到深度计算结束，不含 ROS 网络发送。
 
+### 性能统计
+
+执行 `./run.sh --depth-ctl status`。第一帧完整推理后，`c906=1 image_io=1 tdma=1` 分别表示网络算子卸载、图像校正和视差转换卸载、大张量 DMA 搬运已生效。可按[固件说明](../../c906-us3net/FIRMWARE.md)更新旧固件。
+
+`cpu_ms` 为本次启用或调频以来每张深度图的平均 A53 线程 CPU 时间。20 Hz 的目标帧周期为 50 ms。若平均 3.7 ms，则深度计算线程使用单核约 7.4%。等待硬件、VIO、发布线程以及驱动后台任务需分别统计。
+
+设置 `SCHUR_DEPTH_PROFILE_CSV` 后，`depth_cpu_ms` 记录单帧总计，`downsample_cpu_ms`、`rectify_cpu_ms`、`encode_cpu_ms`、`forward_cpu_ms` 和 `convert_cpu_ms` 依次记录降采样、校正、输入编码、模型前向与深度换算的线程 CPU 时间。原来的 `downsample_ms` 等字段包含等待和被抢占的时间。各段分别计时，总和与总计可能有少量差异。
+
 ## 新增模块
 
 1. 在 [module.hpp](module.hpp) 的 `Module` 基类上实现 `onFrame` 或 `onDepth`。在 [stereo.cpp](../stereo.cpp) 启动阶段注册，首帧到达后不再修改模块列表。
@@ -49,3 +57,5 @@ Build with `SCHUR_BUILD_DEPTH=ON` and point `TIDESENSE_US3NET_MODEL` at the comp
 The module publishes a 320×200 image (16UC1, mm, zero invalid) and camera info using the original acquisition time. Use `SCHUR_PREDICTION=0` for exact timestamp joins with visual poses. Predicted poses use IMU timestamps. Tracking loss invalidates the internal pose but does not suppress depth.
 
 Register consumers before streaming. The frame and depth callbacks may overlap, must return promptly and must never modify shared images. Copy the frame metadata along with any retained image handles. Use a bounded worker queue for asynchronous tasks. The reported `actual_hz` measures completed inferences and `queued` counts publisher submissions. Verify network delivery separately at the receiver.
+
+After the first complete inference, check `c906=1 image_io=1 tdma=1` in the status reply. `cpu_ms` averages depth worker CPU time per frame since activation or the last rate change. The five CSV fields ending in `_cpu_ms` for each stage exclude hardware waits and time spent off the CPU. Publication and VIO run separately.

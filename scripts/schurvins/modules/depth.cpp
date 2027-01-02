@@ -90,7 +90,9 @@ class DepthModule final : public Module {
     const double n = double(s.completed ? s.completed : 1);
     std::ostringstream out;
     out << "state=" << (!error_.empty() ? "error" : (net_ ? "running" : "stopped"))
-        << " c906=" << cvi::runtime::offloadActive() << " hz=" << hz_ << " completed=" << s.completed << " queued=" << s.queued
+        << " c906=" << cvi::runtime::offloadActive()
+        << " image_io=" << cvi::runtime::imageOffloadActive() << " tdma=" << cvi::runtime::tensorDmaActive()
+        << " hz=" << hz_ << " completed=" << s.completed << " queued=" << s.queued
         << " overwritten=" << latest_.overwritten.load() << " busy=" << latest_.busy.load()
         << std::fixed << std::setprecision(3)
         << " cpu_ms=" << s.cpu_ms/n << " latency_ms=" << s.latency_ms/n
@@ -159,7 +161,9 @@ class DepthModule final : public Module {
       profile_ << i.sequence << ',' << i.stamp_ns << ',' << i.ros_ns << ',' << i.capture_ns << ','
                << begin << ',' << end << ',' << i.pose.valid << ',' << i.imu_ready << ','
                << timing.cpu << ',' << timing.downsample << ',' << timing.rectify << ','
-               << timing.prefilter << ',' << timing.match << ',' << timing.filter << ',' << queued << '\n';
+               << timing.prefilter << ',' << timing.match << ',' << timing.filter << ',' << queued
+               << ',' << timing.downsample_cpu << ',' << timing.rectify_cpu << ',' << timing.encode_cpu
+               << ',' << timing.forward_cpu << ',' << timing.convert_cpu << '\n';
     }
   }
   void run() noexcept {
@@ -169,7 +173,8 @@ class DepthModule final : public Module {
         profile_.open(path);
         if (!profile_) std::cerr << "depth: cannot open SCHUR_DEPTH_PROFILE_CSV\n";
         else profile_ << "sequence,timestamp_ns,ros_stamp_ns,capture_ns,begin_ns,end_ns,tracking,imu_ready,"
-                         "depth_cpu_ms,downsample_ms,rectify_ms,prefilter_ms,match_ms,filter_ms,ros_queued\n";
+                         "depth_cpu_ms,downsample_ms,rectify_ms,prefilter_ms,match_ms,filter_ms,ros_queued,"
+                         "downsample_cpu_ms,rectify_cpu_ms,encode_cpu_ms,forward_cpu_ms,convert_cpu_ms\n";
       }
       Control control;
       const auto initial = setting("SCHUR_DEPTH","0");

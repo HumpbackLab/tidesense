@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "us3net.hpp"
 #include "us3net_io.hpp"
+#ifdef TIDESENSE_US3NET_IO
+#include "../c906-us3net/image_offload.hpp"
+#include <atomic>
+#endif
 #include <cviruntime.h>
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
@@ -42,6 +46,23 @@ struct US3Net::Network {
   CVI_TENSOR *inputs=nullptr,*outputs=nullptr,*views[2]{};
   Encoder encoder;
   DepthTable depths;
+#ifdef TIDESENSE_US3NET_IO
+  // Addresses may be reused after the module is stopped or a model is reloaded.
+  static uint64_t nextId() {
+    static std::atomic<uint64_t> id{0};
+    return ++id;
+  }
+  const uint64_t id=nextId();
+  us3_buffer* prepare(const StereoDepth& geometry) const {
+    const int ref=geometry.intrinsics().reference;
+    for (int i=0;i<2;++i)
+      if (!geometry.packedMap(i).isContinuous() || !geometry.valid(i).isContinuous()) return nullptr;
+    static_assert(width*height==US3_PIXELS,"US3Net image ABI");
+    return cvi::runtime::beginImages({id,
+      {geometry.packedMap(0).ptr<uint32_t>(),geometry.packedMap(1).ptr<uint32_t>()},
+      {geometry.valid(ref).data,geometry.valid(1-ref).data},depths.table(),depths.factor()});
+  }
+#endif
   explicit Network(const DepthIntrinsics& k):depths(1000*k.fx*k.baseline) {}
   ~Network() { if (handle) CVI_NN_CleanupModel(handle); }
   void load(const std::string& path) {
@@ -76,19 +97,38 @@ cv::Mat US3Net::compute(const cv::Mat& left,const cv::Mat& right,PipelineTiming&
   double cpu=ms(CLOCK_THREAD_CPUTIME_ID),start=ms();
   if (left.type()!=CV_8UC1 || right.type()!=CV_8UC1 || left.size()!=cv::Size(640,400) || right.size()!=left.size())
     throw std::runtime_error("Expected synchronized 640x400 mono8 images");
-  cv::resize(left,reduced_[0],cv::Size(width,height),0,0,cv::INTER_AREA);
-  cv::resize(right,reduced_[1],cv::Size(width,height),0,0,cv::INTER_AREA);
+  timing=PipelineTiming{};
+  cv::Mat* small=reduced_;
+#ifdef TIDESENSE_US3NET_IO
+  cv::Mat shared[2];
+  auto* io=net_->prepare(geometry_);
+  if (io) {
+    for (int i=0;i<2;++i) shared[i]=cv::Mat(height,width,CV_8U,io->reduced[i]);
+    small=shared;
+  }
+#endif
+  cv::resize(left,small[0],cv::Size(width,height),0,0,cv::INTER_AREA);
+  cv::resize(right,small[1],cv::Size(width,height),0,0,cv::INTER_AREA);
   // A duplicated stream or a blank sensor can still produce plausible disparities.
-  if (constantImage(reduced_[0]) || constantImage(reduced_[1]) ||
-      identical(reduced_[0],reduced_[1])) {
+  if (constantImage(small[0]) || constantImage(small[1]) || identical(small[0],small[1])) {
     timing.downsample=ms()-start;
-    timing.cpu=ms(CLOCK_THREAD_CPUTIME_ID)-cpu;
+    timing.downsample_cpu=timing.cpu=ms(CLOCK_THREAD_CPUTIME_ID)-cpu;
     return cv::Mat::zeros(height,width,CV_16U);
   }
-  double reduced=ms();
-  auto rect=geometry_.rectify(reduced_[0],reduced_[1]);
+  double reduced=ms(), reduced_cpu=ms(CLOCK_THREAD_CPUTIME_ID);
+  timing.downsample_cpu=reduced_cpu-cpu;
+  std::array<cv::Mat,2> rect;
+#ifdef TIDESENSE_US3NET_IO
+  if (io && cvi::runtime::rectifyImages()) {
+    for (int i=0;i<2;++i) rect[i]=cv::Mat(height,width,CV_8U,io->rectified[i]);
+  } else
+#endif
+  {
+    rect=geometry_.rectify(small[0],small[1]);
+  }
   timing.downsample=reduced-start;
   timing.rectify=ms()-reduced;
+  timing.rectify_cpu=ms(CLOCK_THREAD_CPUTIME_ID)-reduced_cpu;
   int ref=geometry_.intrinsics().reference;
   auto result=infer(rect[ref],rect[1-ref],timing);
   timing.cpu=ms(CLOCK_THREAD_CPUTIME_ID)-cpu;
@@ -96,22 +136,30 @@ cv::Mat US3Net::compute(const cv::Mat& left,const cv::Mat& right,PipelineTiming&
 }
 
 cv::Mat US3Net::infer(const cv::Mat& reference,const cv::Mat& target,PipelineTiming& timing) {
-  double start=ms();
+  double start=ms(), start_cpu=ms(CLOCK_THREAD_CPUTIME_ID);
   if (identical(reference,target))
     return cv::Mat::zeros(height,width,CV_16U);
   net_->encode(0,reference);
   net_->encode(1,target);
-  double encoded=ms();
+  double encoded=ms(), encoded_cpu=ms(CLOCK_THREAD_CPUTIME_ID);
   if (CVI_NN_Forward(net_->handle,net_->inputs,2,net_->outputs,1))
     throw std::runtime_error("US3Net TPU forward failed");
-  double predicted=ms();
+  double predicted=ms(), predicted_cpu=ms(CLOCK_THREAD_CPUTIME_ID);
   const auto& k=geometry_.intrinsics();
   const auto disp=static_cast<const float*>(CVI_NN_TensorPtr(net_->outputs))+width*pad;
   cv::Mat depth(height,width,CV_16U);
-  for (int y=0;y<height;y++) {
-    net_->depths.convert(disp+y*width,geometry_.valid(k.reference).ptr<uint8_t>(y),
-                          geometry_.valid(1-k.reference).ptr<uint8_t>(y),depth.ptr<uint16_t>(y));
+#ifdef TIDESENSE_US3NET_IO
+  if (!cvi::runtime::convertDepth(disp,depth.ptr<uint16_t>()))
+#endif
+  {
+    for (int y=0;y<height;y++) {
+      net_->depths.convert(disp+y*width,geometry_.valid(k.reference).ptr<uint8_t>(y),
+                            geometry_.valid(1-k.reference).ptr<uint8_t>(y),depth.ptr<uint16_t>(y));
+    }
   }
+  timing.encode_cpu=encoded_cpu-start_cpu;
+  timing.forward_cpu=predicted_cpu-encoded_cpu;
+  timing.convert_cpu=ms(CLOCK_THREAD_CPUTIME_ID)-predicted_cpu;
   timing.prefilter=encoded-start;
   timing.match=predicted-encoded;
   timing.filter=ms()-predicted;

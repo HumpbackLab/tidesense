@@ -65,6 +65,8 @@ void sendFrame(ModuleManager& modules, int id, bool tracking) {
 }
 
 bool cvi::runtime::offloadActive() noexcept { return false; }
+bool cvi::runtime::imageOffloadActive() noexcept { return false; }
+bool cvi::runtime::tensorDmaActive() noexcept { return false; }
 void cvi::runtime::releaseOffload() noexcept { if (models) std::abort(); }
 struct US3Net::Network {};
 StereoDepth::StereoDepth(const std::string&, int, int, bool) {
