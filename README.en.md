@@ -40,7 +40,8 @@ Use the native 640×400 mode for both calibration and live OpenVINS. See [tide_c
 | Simulated stereo event preview at 50 fps with auto exposure and light phase locking | [events50](scripts/uvc/README.md#双目模拟事件预览) |
 | Simulated stereo events at 210 fps | [events210](scripts/uvc/README.md#高速双目模拟事件) |
 | Depth in millimeters and CameraInfo | [Depth](scripts/depth/README.md) |
-| VIO and TPU depth from shared frames | [Combined mode](scripts/vio-depth/README.md) |
+| VIO and US³Net stereo AI depth from shared frames | [Combined mode](scripts/vio-depth/README.md) |
+| C906 + TPU depth with A53 VIO (experimental) | [C906 depth (Chinese)](scripts/c906-depth/README.md) |
 | Browser preview and settings | [TideConfigurator](https://github.com/HumpbackLab/tide_configurator/blob/master/README.en.md) |
 | Performance profiling and hardware offload experiments | [perf](scripts/perf/README.md), [Comparison tools](scripts/vio-compare/README.md) |
 
@@ -77,8 +78,8 @@ build_all
 The clone script downloads the repositories in the manifest and initializes their submodules.
 The build uses the sourced ROS 2 environment, or the `setup.bash` specified by `TIDESENSE_ROS_SETUP`.
 Pinned dependencies are downloaded on the first build.
-SchurVINS, dataset, UVC, depth, vio-depth, and perf are preinstalled by default;
-The A53 publishes VIO, standalone depth and combined output over native ROS 2 DDS.
+Before building, [prepare the US³Net model](scripts/vio-depth/README.md#english) or set `TIDESENSE_US3NET_MODEL` to a compiled BF16 model.
+SchurVINS, dataset, UVC, depth and perf are preinstalled by default. Native ROS 2 SchurVINS includes a [switchable stereo depth module](scripts/schurvins/modules/README.md#english) with [optional C906 acceleration](scripts/c906-us3net/README.md).
 
 SD card image: `install/soc_sg2002_tidesense_arm64_sd/tidesense-sdcard.img`.
 It contains BOOT, ROOTFS, and DATA partitions; DATA expands automatically on the first boot.

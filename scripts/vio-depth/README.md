@@ -1,67 +1,69 @@
 [English](#english)
 
-# VIO 与 TPU 深度联合输出
+# VIO 与 US³Net 双目 AI 深度
 
-A53 和 TPU 共用一对同步图像。请先停止占用相机或 IMU 的其他程序。
-
-A53 直接通过原生 ROS 2（Cyclone DDS）发布。主机准备好 ROS 2 Humble 和 TPU SDK 后，在仓库根目录编译。
+SchurVINS 的实时 `--vio` 进程向[深度模块](../schurvins/modules/README.md)提供同步双目、原始时间戳和对应的视觉位姿。VIO 使用原始图像与 IMU。开关深度不会重启相机或重置 VIO。原生 ROS 2 版 SD 镜像内置这个模块，默认关闭。单独构建时，准备好[模型](#model)、TPU SDK 和 ROS 2 依赖后在 SDK 根目录执行以下命令。
 
 ```sh
-scripts/schurvins/build.sh
-scripts/vio-depth/build.sh
+SCHUR_BUILD_DEPTH=ON scripts/schurvins/build.sh
 ```
 
-将 `tidesense-vio-depth-a53.tar` 解包到板端 `/mnt/data`，保留本机标定，板端启动。
+原来的 `scripts/vio-depth/build.sh` 也生成同一份 `schurvins-gcc11-native-dds-a53.tar`。部署到板端 `/mnt/data` 后保留本机标定。需要 C906 时，先按[固件说明](../c906-us3net/FIRMWARE.md)在线加载，保持 Linux TPU 驱动运行。然后用 TideConfigurator 打开 ROS 2、启动 VIO 和深度，或在板上运行以下命令。
 
 ```sh
-/mnt/data/tidesense-vio-depth/run.sh
+cd /mnt/data/schurvins-gcc11-native-dds
+SCHUR_PREDICTION=0 SCHUR_DEPTH=1 ./run.sh --vio schurvins.yaml auto /mnt/data/poses.csv 0
 ```
 
-电脑和板端使用相同的 `ROS_DOMAIN_ID`（默认 0），通过 USB 网络自动发现。电脑端按采集时间戳检查配对频率。
+在另一个终端用 `./run.sh --depth-ctl start 20` 设置目标频率，`status` 查看完成频率和实际卸载状态，`stop` 关闭深度。默认目标频率为 15 Hz，固件切换脚本启用 C906 后为 20 Hz。详见[实测结果](VALIDATION.md)。
+
+电脑端使用相同的 USB 网络与 `ROS_DOMAIN_ID`，默认域为 0。以下命令测量接收频率并按采集时间戳精确配对。使用高频 IMU 预测位姿时加 `--predicted`，单独统计位姿频率。
 
 ```sh
 source /opt/ros/humble/setup.bash
-python3 scripts/vio-depth/receive.py --seconds 30 --require-tracking --output /tmp/joint-result
+python3 scripts/vio-depth/receive.py --seconds 30 --require-tracking --require-hz 15
 ```
 
 - `/tidesense/pose` 是 `odom` 下的机体位姿。仅跟踪有效时发布。
-- `/tidesense/tracking` 为尽力传输的 `std_msgs/Bool`。初始化、退出跟踪或缺少同帧位姿时发送 false，深度和内参继续发布。此消息没有时间戳，不参与配对。跟踪质量为 `Insufficient` 时也会发送 false，并暂停发布位姿。
+- `/tidesense/tracking` 为尽力传输的 `std_msgs/Bool`。初始化、退出跟踪或缺少同帧位姿时发送 false，深度和内参继续发布。此消息没有时间戳，不参与配对。在 `Tracking` 阶段，`Insufficient` 默认不影响位姿发布。与普通 VIO 一样，可显式设置 `SCHUR_HEALTH_GATE=1` 过滤低质量帧。
 
 - `/tidesense/depth/image_raw` 是 320×200 的 `16UC1` 毫米深度图，0 表示无效。
 
 - `/tidesense/depth/camera_info` 提供校正后的内参。融合位姿时需使用机体到 `depth_optical_frame` 的外参。
 
-目标频率为 20 Hz。联合模式降低了特征数和窗口大小，轨迹精度仍待验证。见[板测记录](VALIDATION.md)。
+### 双目 AI 深度
+
+双目深度只运行 US³Net，不调用传统 SAD、SGM 或近距 StereoBM。模型含 12,102 个参数，使用 KITTI 权重。它在网络内部比较左右图特征并预测像素视差。VIO 仍使用原始双目和 IMU。深度线程处理 320×200 校正图，将正视差参考图送入 `left`（这台板为物理右相机），另一幅送入 `right`。两路灰度复制为三通道，按 ImageNet 均值和标准差归一化后在顶部补 8 行零。输出裁去这 8 行，按 `深度毫米 = 校正焦距像素 × 基线毫米 / 视差像素` 转换。Linux TPU 运行 8 个 BF16 子图，C906 可接管双目校正、5 次插值、2 次采样及视差到毫米的转换。Linux TPU 的 TDMA 负责大张量搬运。A53 保留降采样、输入编码、调度及原生 ROS 2 发布。未启用或无法使用 C906 时，A53 执行相应的计算。
+
+重复或纯色输入、无效视差和投影越界会得到 0。弱纹理、反光、遮挡和近处视野不重叠仍可能产生错误距离。模型没有输出置信度。不要把非零深度直接当作可靠距离，也不要把无效区域当作可通行空间。
 
 ## English
 
-The A53 runs VIO and the TPU computes depth from the same stereo pair. Stop other camera and IMU users first.
+Native ROS 2 SchurVINS includes optional stereo depth. Build with `SCHUR_BUILD_DEPTH=ON` after [exporting the model](#model) or setting `TIDESENSE_US3NET_MODEL`. Deploy the single native DDS package with device calibration. See [module controls](../schurvins/modules/README.md#english) for runtime enable, stop and rate changes. The existing VIO process owns the camera, IMU and pose publication. A bounded worker queue drops stale inputs under load.
 
-The A53 publishes directly over native ROS 2 (Cyclone DDS). With ROS 2 Humble and the TPU SDK installed, build from the repository root.
+The Linux TPU runs the BF16 network. An optional [C906 firmware](../c906-us3net/FIRMWARE.md) handles stereo rectification, five interpolation and two grid sampling operators, and conversion from disparity to millimeters. Large tensors are transferred by the Linux TPU driver using TDMA. Without the firmware, the A53 executes these operators. US³Net estimates disparity from rectified stereo features. Depth in millimeters is rectified focal length in pixels times baseline in millimeters divided by disparity. The network has no confidence output. Zero means unknown. Occlusion and weak texture may still produce erroneous nonzero distances.
 
-```sh
-scripts/schurvins/build.sh
-scripts/vio-depth/build.sh
-```
+The receiver above checks the 320×200 `16UC1` image, rectified camera info and visual pose by exact acquisition stamp. Pass `--predicted` to check high-rate IMU poses separately. See [board results](VALIDATION.md).
 
-Extract `tidesense-vio-depth-a53.tar` under `/mnt/data` on the board. Keep the device calibration and run on the board.
+<a id="model"></a>
 
-```sh
-/mnt/data/tidesense-vio-depth/run.sh
-```
+## 模型导出 / Model export
 
-Use the same USB network and `ROS_DOMAIN_ID` (default 0). Check timestamp matches on the host.
+构建默认读取 `install/us3net-experiment/us3net_cv181x_bf16.cvimodel`。权重和模型未放入 Git。使用可信的 [US3Net](https://github.com/g830319ag/US3Net) 源码目录，含 `models/US3Net.py` 和 `US3Net_kitti_training.cpt`。导出脚本校验两份文件的 SHA256，再对比原模型和导出模型的 FP32 结果。发布镜像前需确认上游权重的使用和分发许可。
+
+Use a trusted upstream checkout at `6dde99b0c039faf767273d17d44192bdb1129263` with the KITTI checkpoint. Weights are external. Check redistribution rights before sharing a built image. Tested with Python 3.10, PyTorch 1.13.1+cpu, NumPy 1.24.3, ONNX 1.17.0, ONNX Runtime 1.23.2 and TPU-MLIR 1.30.2. Run these commands from the SDK root in that environment. Use a separate output directory and set `TIDESENSE_US3NET_MODEL` if you already have an experiment you want to keep.
 
 ```sh
-source /opt/ros/humble/setup.bash
-python3 scripts/vio-depth/receive.py --seconds 30 --require-tracking --output /tmp/joint-result
+mkdir -p install/us3net-experiment
+(
+  set -e
+  cd install/us3net-experiment
+  python ../../scripts/vio-depth/export_us3net.py /path/to/US3Net
+  model_transform.py --model_name us3net --model_def us3net.onnx \
+    --input_shapes '[[1,3,208,320],[1,3,208,320]]' --test_input inputs.npz \
+    --test_result onnx_outputs.npz --mlir us3net.mlir
+  model_deploy.py --mlir us3net.mlir --quantize BF16 --chip cv181x \
+    --test_input inputs.npz --test_reference onnx_outputs.npz \
+    --model us3net_cv181x_bf16.cvimodel
+)
 ```
-
-- `/tidesense/pose` gives the body pose in `odom`. It is published only during valid tracking.
-- `/tidesense/tracking` carries an unstamped best-effort Bool. It reports false during initialization, after leaving tracking, or when the current pose is missing. Depth and camera info continue. An `Insufficient` quality rating also suppresses the pose and reports false.
-
-- `/tidesense/depth/image_raw` contains 320×200 `16UC1` depth in millimeters. Zero means invalid.
-
-- `/tidesense/depth/camera_info` provides rectified intrinsics. Combining poses and depth requires the extrinsic transform between the body and `depth_optical_frame`.
-
-The target rate is 20 Hz. Trajectory accuracy with the reduced feature count and window size is still unverified. See [board tests](VALIDATION.md).

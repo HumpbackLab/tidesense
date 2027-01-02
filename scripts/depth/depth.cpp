@@ -3,10 +3,40 @@
 #include <opencv2/imgproc.hpp>
 #include <yaml-cpp/yaml.h>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 #include <time.h>
 
 namespace {
+// 320x200 plus a one-pixel zero border fits in a 16-bit linear index.
+// Store one index and two Q5 weights per output pixel. Even the outermost
+// bilinear footprints can then be evaluated without per-tap bounds checks.
+cv::Mat packReducedMap(const cv::Mat& coords, const cv::Mat& frac) {
+  cv::Mat packed(coords.size(), CV_32SC1);
+  const int pitch = coords.cols+2;
+  for (int y=0; y<coords.rows; ++y) {
+    auto xy=coords.ptr<cv::Vec2s>(y);
+    auto weights=frac.ptr<uint16_t>(y);
+    auto out=packed.ptr<uint32_t>(y);
+    for (int x=0; x<coords.cols; ++x) {
+      const unsigned col=xy[x][0]+1, row=xy[x][1]+1;
+      out[x]=(col<=unsigned(coords.cols) && row<=unsigned(coords.rows))
+          ? (row*pitch+col) | (uint32_t(weights[x])<<16) : 0;
+    }
+  }
+  return packed;
+}
+
+// The SG2002 is little-endian. A pair of adjacent mono8 samples fits in one load.
+inline unsigned horizontal(const uint8_t* p, unsigned fx) {
+  uint16_t v;
+  std::memcpy(&v,p,sizeof(v));
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  v=__builtin_bswap16(v);
+#endif
+  return (v&255)*(32-fx)+(v>>8)*fx;
+}
+
 void mark(DepthTiming* timing, int stage) {
   if (!timing) return;
   timespec t{};
@@ -39,7 +69,7 @@ cv::Mat transform(const YAML::Node& n) {
 }
 
 StereoDepth::StereoDepth(const std::string& calibration, int width, int disparities, bool half_input) : half_input_(half_input) {
-  if ((width != 320 && width != 640) || disparities < 16 || disparities%16 || disparities >= width-15)
+  if ((width != 320 && width != 640) || (disparities && disparities < 16) || disparities%16 || disparities >= width-15)
     throw std::runtime_error("Use width 320/640 and disparities a multiple of 16 below width-15");
   if (half_input && width != 320) throw std::runtime_error("Half input requires 320 output");
   const cv::Size raw(640,400), size(width, width*5/8);
@@ -109,7 +139,9 @@ StereoDepth::StereoDepth(const std::string& calibration, int width, int disparit
     cv::erode(valid_[i],valid_[i],cv::Mat::ones(19,19,CV_8U),cv::Point(-1,-1),1,
               cv::BORDER_CONSTANT,cv::Scalar(0));
     cv::convertMaps(mx,my,map1_[i],map2_[i],CV_16SC2);
+    if (half_input_) packed_[i]=packReducedMap(map1_[i],map2_[i]);
   }
+  if (!disparities) return; // Rectification only, e.g. learned stereo.
   bm_ = cv::StereoBM::create(disparities,15);
   bm_->setMinDisparity(0); bm_->setPreFilterType(cv::StereoBM::PREFILTER_XSOBEL);
   bm_->setPreFilterCap(31); bm_->setTextureThreshold(10); bm_->setUniquenessRatio(15);
@@ -145,27 +177,19 @@ std::array<cv::Mat,2> StereoDepth::rectify(const cv::Mat& left, const cv::Mat& r
       left.size() != (half_input_?cv::Size(320,200):cv::Size(640,400)) || right.size() != left.size())
     throw std::runtime_error("Unexpected stereo input geometry");
   if (half_input_ && fast_reduced) {
-    // Same 1/32-pixel bilinear weights and rounding as INTER_LINEAR. Maps are
-    // fixed at construction; four mono8 gathers avoid generic remap dispatch.
-    const cv::Mat* images[]={&left,&right};
-    for(int side=0;side<2;++side) {
-      const auto& raw=*images[side];rect_[side].create(info_.height,info_.width,CV_8U);
-      for(int y=0;y<info_.height;++y) {
-        auto coords=map1_[side].ptr<cv::Vec2s>(y);auto frac=map2_[side].ptr<uint16_t>(y);
-        auto out=rect_[side].ptr<uint8_t>(y);
-        for(int x=0;x<info_.width;++x) {
-          int sx=coords[x][0],sy=coords[x][1],fx=frac[x]&31,fy=frac[x]>>5;
-          int a,b,c,d;
-          if(unsigned(sx)<unsigned(raw.cols-1) && unsigned(sy)<unsigned(raw.rows-1)) {
-            auto row=raw.ptr<uint8_t>(sy)+sx;
-            a=row[0];b=row[1];c=row[raw.step];d=row[raw.step+1];
-          } else {
-            auto sample=[&](int xx,int yy) { return unsigned(xx)<unsigned(raw.cols) && unsigned(yy)<unsigned(raw.rows)?raw.at<uint8_t>(yy,xx):0; };
-            a=sample(sx,sy);b=sample(sx+1,sy);c=sample(sx,sy+1);d=sample(sx+1,sy+1);
-          }
-          int top=a*32+(b-a)*fx,bottom=c*32+(d-c)*fx;
-          out[x]=(top*32+(bottom-top)*fy+512)>>10;
-        }
+    for (int side=0; side<2; ++side) {
+      cv::copyMakeBorder(side ? right : left,padded_,1,1,1,1,
+                         cv::BORDER_CONSTANT | cv::BORDER_ISOLATED,cv::Scalar(0));
+      rect_[side].create(info_.height,info_.width,CV_8U);
+      const auto map=packed_[side].ptr<uint32_t>();
+      auto out=rect_[side].ptr<uint8_t>();
+      const auto src=padded_.ptr<uint8_t>();
+      const int pitch=padded_.cols;
+      for (int i=0; i<info_.width*info_.height; ++i) {
+        const unsigned m=map[i], fx=(m>>16)&31, fy=m>>21;
+        const auto p=src+(m&65535);
+        const unsigned top=horizontal(p,fx), bottom=horizontal(p+pitch,fx);
+        out[i]=(top*(32-fy)+bottom*fy+512)>>10;
       }
     }
   } else {
@@ -176,6 +200,7 @@ std::array<cv::Mat,2> StereoDepth::rectify(const cv::Mat& left, const cv::Mat& r
 }
 
 cv::Mat StereoDepth::compute(const cv::Mat& left, const cv::Mat& right, DepthTiming* timing) {
+  if (!bm_) throw std::logic_error("Rectification-only geometry");
   mark(timing,0);
   rectify(left,right);
   const int ref = info_.reference;

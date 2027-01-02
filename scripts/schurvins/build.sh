@@ -17,6 +17,17 @@ case "$backend" in
   native-dds) core="$work/core-native-dds"; out="$sdk/install/soc_sg2002_tidesense_arm64_sd/schurvins-gcc11-native-dds" ;;
   *) echo 'SCHUR_ROS_BACKEND must be native-dds or none' >&2; exit 2 ;;
 esac
+# Plain VIO builds need no TPU SDK or weights. The SD image opts in.
+depth=${SCHUR_BUILD_DEPTH:-OFF}
+case "$depth" in
+  OFF) ;;
+  ON)
+    [[ "$backend" == native-dds ]] || { echo "SCHUR_BUILD_DEPTH=ON needs native-dds" >&2; exit 2; }
+    model=${TIDESENSE_US3NET_MODEL:-$sdk/install/us3net-experiment/us3net_cv181x_bf16.cvimodel}
+    [[ -s "$model" ]] || { echo "Supply TIDESENSE_US3NET_MODEL (see scripts/vio-depth/README.md)" >&2; exit 1; }
+    ;;
+  *) echo 'SCHUR_BUILD_DEPTH must be ON or OFF' >&2; exit 2 ;;
+esac
 deps="$sdk/install/schurvins-build/deps"
 jobs=${JOBS:-4}
 toolchain="$here/a53-gcc11-toolchain.cmake"
@@ -106,7 +117,7 @@ fi
 cmake -S "$here" -B "$core" "${common[@]}" \
   -DCMAKE_PREFIX_PATH="$stage" -DCMAKE_INSTALL_PREFIX="$out" \
   -DWORK="$work" -DDEPS="$deps" -DSCHUR_STATIC=ON -DGLOG_LIBRARY="$glog_library" \
-  -DSCHUR_ROS_BACKEND="$backend" "${ros_args[@]}" \
+  -DSCHUR_DEPTH="$depth" -DSCHUR_ROS_BACKEND="$backend" "${ros_args[@]}" \
   -DSCHUR_BUILD_ROS_TESTS="${SCHUR_BUILD_ROS_TESTS:-OFF}" \
   -DSCHUR_BUILD_BENCHMARKS="${SCHUR_BUILD_BENCHMARKS:-OFF}" \
   -DSCHUR_OPT_HALFSAMPLE_NEON="${SCHUR_OPT_HALFSAMPLE_NEON:-ON}" \
@@ -124,6 +135,13 @@ rm -f "$out/bin/schurvins_camera" "$out/bin/fsin.sh"
 cp "$here/prepare-imu.sh" "$out/bin/"
 cp "$here/tidesense-imu-intrinsics.yaml" "$out/"
 cp "$here/tidesense.yaml" "$out/schurvins.yaml"
+if [[ "$depth" == ON ]]; then
+  cp "$model" "$out/us3net.cvimodel"
+  mkdir -p "$out/modules"
+  cp "$here/modules/README.md" "$out/modules/"
+else
+  rm -f "$out/us3net.cvimodel" "$out/modules/README.md"
+fi
 cp "$here/mavlink.yaml.example" "$out/"
 rm -f "$out/tidesense-gyro-matrix.yaml"
 cp "$here/tests/board-imu.sh" "$out/bin/test-imu-board.sh"
@@ -170,6 +188,7 @@ cp /usr/share/doc/libboost1.74-dev/copyright "$out/licenses/Boost-copyright" 2>/
 cp /usr/share/common-licenses/GPL-3 "$out/licenses/GPL-3" 2>/dev/null || true
 (cd "$out" && {
   sha256sum bin/schurvins_stereo bin/schurvins_imu_test bin/prepare-imu.sh bin/test-imu-board.sh run.sh camera-smoke.yaml schurvins.yaml
+  if [[ "$depth" == ON ]]; then sha256sum us3net.cvimodel; fi
   if [[ "$backend" == native-dds ]]; then sha256sum lib/* cyclonedds.xml; fi
 } > SHA256SUMS)
 {
@@ -183,6 +202,7 @@ cp /usr/share/common-licenses/GPL-3 "$out/licenses/GPL-3" 2>/dev/null || true
   printf 'LIVE_CAMERA=tide_cam_in_process_dimensions_from_calibration\nLIVE_IMU=SPI2_IIO_INT1_SC7U22_or_LSM6DSO\nCAMERA_SYNC=hardware_trigger\n'
   printf 'IMU_INPUT_DOMAIN=raw_si\nIMU_INTRINSICS=single_stage\n'
   printf 'SCHUR_STATIC=%s\nSOURCE=%s\n' ON "$(git -C "$sdk/SchurVINS" rev-parse HEAD)"
+  printf 'SCHUR_DEPTH=%s\n' "$depth"
   printf 'SCHUR_ROS_BACKEND=%s\nROS_RUNTIME_DEFAULT=%s\n' "$backend" "$([[ "$backend" == native-dds ]] && echo ON || echo OFF)"
 } > "$out/BUILD-INFO"
 tar -C "$(dirname "$out")" -cf "$out-a53.tar" "$(basename "$out")"

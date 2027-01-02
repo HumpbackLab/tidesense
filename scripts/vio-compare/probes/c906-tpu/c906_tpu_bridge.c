@@ -13,6 +13,7 @@
 #include "shared.h"
 #include "lk_shared.h"
 #include "../c906-frontend/front_shared.h"
+#include "../../../c906-depth/shared.h"
 
 #define PROBE_IOCTL _IOW('T', 1, __u32)
 #define FRONT_IOCTL _IOW('T', 4, __u32)
@@ -31,15 +32,24 @@ static DEFINE_MUTEX(probe_lock);
 
 static long probe_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 {
-    __u32 phys;
+    __u32 phys, bytes;
     int ret;
     cmdqu_t msg = {0};
     if (!capable(CAP_SYS_RAWIO)) return -EPERM;
-    if (cmd != PROBE_IOCTL && cmd != LK_IOCTL && cmd != FRONT_IOCTL && cmd != IVE_IOCTL && cmd != FRONT_IVE_IOCTL) return -EINVAL;
-    if ((cmd == IVE_IOCTL || cmd == FRONT_IVE_IOCTL) && !ive_region) return -ENODEV;
+    switch (cmd) {
+    case DEPTH_IOCTL: bytes = DEPTH_BYTES; break;
+    case PROBE_IOCTL: bytes = TPU_PROBE_BYTES; break;
+    case LK_IOCTL: bytes = LK_TPU_BYTES; break;
+    case IVE_IOCTL:
+    case FRONT_IVE_IOCTL:
+        if (!ive_region) return -ENODEV;
+        fallthrough;
+    case FRONT_IOCTL: bytes = FRONT_BYTES; break;
+    default: return -EINVAL;
+    }
     if (copy_from_user(&phys, (void __user *)arg, sizeof(phys))) return -EFAULT;
     if ((phys & 63u) || phys < 0x80000000u ||
-        phys > 0x8ff40000u - ((cmd == FRONT_IOCTL || cmd == FRONT_IVE_IOCTL || cmd == IVE_IOCTL) ? FRONT_BYTES : cmd == LK_IOCTL ? LK_TPU_BYTES : TPU_PROBE_BYTES)) return -EINVAL;
+        phys > 0x8ff40000u - bytes) return -EINVAL;
     if (mutex_lock_interruptible(&probe_lock)) return -ERESTARTSYS;
     msg.ip_id = IP_SYSTEM;
     msg.cmd_id = TPU_PROBE_CMD;

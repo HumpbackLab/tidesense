@@ -1,0 +1,1 @@
+add_compile_definitions(TIDESENSE_C906_DEPTH)

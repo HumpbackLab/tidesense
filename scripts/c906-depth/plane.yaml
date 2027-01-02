@@ -1,0 +1,14 @@
+label: SYNTHETIC
+test_only: true
+cameras:
+  - camera: &pinhole
+      type: pinhole
+      image_width: 640
+      image_height: 400
+      intrinsics: {rows: 4, cols: 1, data: [320,320,319.5,199.5]}
+      distortion:
+        type: radial-tangential
+        parameters: {rows: 4, cols: 1, data: [0,0,0,0]}
+    T_B_C: {rows: 4, cols: 4, data: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]}
+  - camera: *pinhole
+    T_B_C: {rows: 4, cols: 4, data: [-1,0,0,-0.05, 0,-1,0,0, 0,0,1,0, 0,0,0,1]}

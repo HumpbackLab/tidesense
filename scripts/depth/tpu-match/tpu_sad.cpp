@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -19,6 +20,21 @@ void check(int rc,const char* s) { if (rc) throw std::runtime_error(std::string(
 struct Kernel {
   cvk_context_t* c;
   std::vector<cvk_tl_t*> tensors;
+  std::vector<uint8_t> storage;
+  Kernel():storage(2*1024*1024) {
+    cvk_reg_info_t info{};
+    std::strcpy(info.chip_ver_str,"cv181x");
+    info.cmdbuf=storage.data();
+    info.cmdbuf_size=storage.size();
+    c=cvikernel_register(&info);
+    if (!c) throw std::runtime_error("CV181x registration failed");
+  }
+  std::vector<uint8_t> commands() {
+    uint32_t count=0;
+    auto data=c->ops->acquire_cmdbuf(c,&count);
+    if (!data || !count) throw std::runtime_error("Empty TPU program");
+    return {data,data+count};
+  }
   explicit Kernel(CVI_RT_HANDLE rt) : c(static_cast<cvk_context_t*>(CVI_RT_RegisterKernel(rt,2*1024*1024))) {
     if (!c) throw std::runtime_error("RegisterKernel failed");
     if (c->info.npu_num!=8 || c->info.lmem_size!=32768) {
@@ -28,7 +44,8 @@ struct Kernel {
   }
   ~Kernel() {
     for (auto i=tensors.rbegin();i!=tensors.rend();++i) c->ops->lmem_free_tensor(c,*i);
-    CVI_RT_UnRegisterKernel(c);
+    if (storage.empty()) CVI_RT_UnRegisterKernel(c);
+    else { c->ops->cleanup(c);std::free(c); }
   }
   cvk_tl_t* alloc(int channels,int h,int w) {
     auto t=c->ops->lmem_alloc_tensor(c,{1,unsigned(channels),unsigned(h),unsigned(w)},CVK_FMT_I8,1);
@@ -92,48 +109,7 @@ void and8(Kernel& k,cvk_tl_t* a,cvk_tl_t* b,cvk_tl_t* out) {
 }
 }
 
-struct TpuSad::Impl {
-  CVI_RT_HANDLE rt=nullptr;
-  CVI_RT_MEM input[2]={},output=nullptr;
-  int width,height,nd,tw,th;
-  bool tree,quality;
-  using Key=std::tuple<int,int,int>;
-  std::map<Key,CVI_RT_MEM> programs;
-  struct Tile { int x,y,c,h,w; CVI_RT_MEM program; };
-  std::vector<Tile> tiles;
-  Impl(int w,int h,int d,int tilew,int tileh,bool use_tree,bool use_quality):width(w),height(h),nd(d),tw(tilew),th(tileh),tree(use_tree),quality(use_quality) {
-    if (nd<1 || nd>64 || width<=nd+14 || height<=14 || tw<1 || th<1)
-      throw std::runtime_error("Invalid TPU SAD geometry (D <=64)");
-    check(CVI_RT_Init(&rt),"RT init");
-    if (!rt) throw std::runtime_error("RT init returned no handle");
-    try {
-      for (auto& m:input) { m=CVI_RT_MemAlloc(rt,size_t(w)*h);if (!m) throw std::runtime_error("Input allocation failed"); }
-      output=CVI_RT_MemAlloc(rt,size_t(w)*h*(quality?9:3));
-      if (!output) throw std::runtime_error("Output allocation failed");
-      std::memset(CVI_RT_MemGetVAddr(output),0,size_t(w)*h*(quality?9:3));check(CVI_RT_MemFlush(rt,output),"output clear");
-      for (int y=7;y<height-7;) {
-        const int rows=std::min(th,height-7-y), channels=std::min(8,(height-7-y)/rows);
-        for (int x=nd-1+7;x<width-7;x+=tw) {
-          const int columns=std::min(tw,width-7-x);Key key{channels,rows,columns};
-          if (!programs.count(key)) programs.emplace(key,compile(channels,rows,columns));
-          tiles.push_back({x,y,channels,rows,columns,programs.at(key)});
-        }
-        y+=channels*rows;
-      }
-      std::cerr << "TPU SAD: tiles=" << tiles.size() << " programs=" << programs.size()
-                << " tile=" << tw << 'x' << th << " D=" << nd << " aggregation=" << (tree?"tree":"direct") << '\n';
-    } catch (...) { cleanup();throw; }
-  }
-  void cleanup() {
-    for (auto& p:programs) CVI_RT_MemFree(rt,p.second);
-    programs.clear();
-    if (output) { CVI_RT_MemFree(rt,output);output=nullptr; }
-    for (auto& m:input) if (m) { CVI_RT_MemFree(rt,m);m=nullptr; }
-    if (rt) { CVI_RT_DeInit(rt);rt=nullptr; }
-  }
-  ~Impl() { cleanup(); }
-  CVI_RT_MEM compile(int c,int h,int w) {
-    Kernel k(rt);
+static void emitSad(Kernel& k,int c,int h,int w,int width,int height,int nd,bool tree,bool quality,bool sgm=false) {
     auto left=k.alloc(c,h+14,w+14),right=k.alloc(c,h+14,w+14+nd-1);
     auto minimum=k.alloc(c,h+14,w+14),difference=k.alloc(c,h+14,w+14);
     // The high zero plane must have the same stride as the difference input.
@@ -154,6 +130,10 @@ struct TpuSad::Impl {
       competitor=pair(k,c,h,w);far=pair(k,c,h,w);
       outzero=k.alloc(c,h,w);distance=k.alloc(c,h,w);boolean=k.alloc(c,h,w);
     }
+    // Optional D32 guide costs. Each channel covers six output rows. Gather
+    // a sample every eight columns into [point][d] little-endian.
+    const int points=(w+7)/8;
+    auto grid=sgm ? k.alloc(c,1,points*nd*2) : nullptr;
     auto select=[&](Pair mask_,Pair value,Pair dest) {
       xor16(k,dest,value,delta);and16(k,delta,mask_,delta);xor16(k,dest,delta,dest);
     };
@@ -200,6 +180,15 @@ struct TpuSad::Impl {
           add(k,cost,{&lo,&hi},cost);
         }
       }
+      if (grid) {
+        for (int byte=0;byte<2;++byte) {
+          auto src=view(byte ? cost.high : cost.low,points,1,3,2);
+          auto dst=view(grid,points,1,0,2*d+byte);
+          src.stride.h=8;
+          dst.stride.h=nd*2;
+          k.copy(&src,&dst);
+        }
+      }
       auto zout=view(zero,h,w);
       cvk_tiu_max_param_t pc{};pc.a=&zout;pc.b_is_const=1;pc.b_const.val=d;pc.b_const.is_signed=1;pc.max=dconstant;
       k.c->ops->tiu_max(k.c,&pc);
@@ -224,6 +213,14 @@ struct TpuSad::Impl {
       xor8(k,disp,dconstant,tmpdisp);and8(k,tmpdisp,mask.low,tmpdisp);xor8(k,disp,tmpdisp,disp);
       if (quality) { copy_pair(k,cost,previous);copy_pair(k,mask,previous_mask); }
     }
+    if (grid) {
+      cvk_tg_t g{};g.base_reg_index=5;g.fmt=CVK_FMT_I8;
+      g.shape={1,unsigned(c),1,unsigned(points*nd*2)};
+      const unsigned pitch=unsigned((width-45+7)/8*nd*2);
+      g.stride={pitch*unsigned(c),pitch,unsigned(points*nd*2),1};
+      cvk_tdma_l2g_tensor_copy_param_t store{};store.src=grid;store.dst=&g;
+      k.c->ops->tdma_l2g_tensor_copy(k.c,&store);
+    }
     dma(best.low,4,false);dma(best.high,4,false,size_t(width)*height);dma(disp,4,false,size_t(width)*height*2);
     if (quality) {
       int plane=3;
@@ -232,6 +229,78 @@ struct TpuSad::Impl {
         dma(p.high,4,false,size_t(width)*height*plane++);
       }
     }
+}
+
+static void emitPool(Kernel& k,int c,int h) {
+    auto in=k.alloc(c,h*2,640),out=k.alloc(c,h,320);
+    in->fmt=CVK_FMT_U8;out->fmt=CVK_FMT_U8;
+    cvk_tg_t gi{};gi.base_reg_index=2;gi.fmt=CVK_FMT_U8;gi.shape={1,unsigned(c),unsigned(h*2),640};
+    gi.stride={640*400,unsigned(h*2*640),640,1};
+    cvk_tdma_g2l_tensor_copy_param_t load{};load.src=&gi;load.dst=in;k.c->ops->tdma_g2l_tensor_copy(k.c,&load);
+    cvk_tiu_average_pooling_param_t pool{};pool.ifmap=in;pool.ofmap=out;pool.kh=pool.kw=2;
+    pool.stride_h=pool.stride_w=2;pool.avg_pooling_const=1;pool.rshift_bits=2;
+    k.c->ops->tiu_average_pooling(k.c,&pool);
+    cvk_tg_t go{};go.base_reg_index=3;go.fmt=CVK_FMT_U8;go.shape={1,unsigned(c),unsigned(h),320};
+    go.stride={320*200,unsigned(h*320),320,1};
+    cvk_tdma_l2g_tensor_copy_param_t store{};store.src=out;store.dst=&go;k.c->ops->tdma_l2g_tensor_copy(k.c,&store);
+}
+
+std::vector<uint8_t> stereoPoolCommands(int channels,int rows) {
+  Kernel k;
+  emitPool(k,channels,rows);
+  return k.commands();
+}
+std::vector<uint8_t> stereoSadCommands(int channels,int rows,int columns,bool sgm) {
+  if (sgm && (rows!=6 || (columns!=64 && columns!=19)))
+    throw std::runtime_error("SGM requires six-row tiles of width 64 or 19");
+  Kernel k;
+  emitSad(k,channels,rows,columns,320,200,32,true,true,sgm);
+  return k.commands();
+}
+
+struct TpuSad::Impl {
+  CVI_RT_HANDLE rt=nullptr;
+  CVI_RT_MEM input[2]={},output=nullptr;
+  int width,height,nd,tw,th;
+  bool tree,quality;
+  using Key=std::tuple<int,int,int>;
+  std::map<Key,CVI_RT_MEM> programs;
+  struct Tile { int x,y,c,h,w; CVI_RT_MEM program; };
+  std::vector<Tile> tiles;
+  Impl(int w,int h,int d,int tilew,int tileh,bool use_tree,bool use_quality):width(w),height(h),nd(d),tw(tilew),th(tileh),tree(use_tree),quality(use_quality) {
+    if (nd<1 || nd>64 || width<=nd+14 || height<=14 || tw<1 || th<1)
+      throw std::runtime_error("Invalid TPU SAD geometry (D <=64)");
+    check(CVI_RT_Init(&rt),"RT init");
+    if (!rt) throw std::runtime_error("RT init returned no handle");
+    try {
+      for (auto& m:input) { m=CVI_RT_MemAlloc(rt,size_t(w)*h);if (!m) throw std::runtime_error("Input allocation failed"); }
+      output=CVI_RT_MemAlloc(rt,size_t(w)*h*(quality?9:3));
+      if (!output) throw std::runtime_error("Output allocation failed");
+      std::memset(CVI_RT_MemGetVAddr(output),0,size_t(w)*h*(quality?9:3));check(CVI_RT_MemFlush(rt,output),"output clear");
+      for (int y=7;y<height-7;) {
+        const int rows=std::min(th,height-7-y), channels=std::min(8,(height-7-y)/rows);
+        for (int x=nd-1+7;x<width-7;x+=tw) {
+          const int columns=std::min(tw,width-7-x);Key key{channels,rows,columns};
+          if (!programs.count(key)) programs.emplace(key,compile(channels,rows,columns));
+          tiles.push_back({x,y,channels,rows,columns,programs.at(key)});
+        }
+        y+=channels*rows;
+      }
+      std::cerr << "TPU SAD: tiles=" << tiles.size() << " programs=" << programs.size()
+                << " tile=" << tw << 'x' << th << " D=" << nd << " aggregation=" << (tree?"tree":"direct") << '\n';
+    } catch (...) { cleanup();throw; }
+  }
+  void cleanup() {
+    for (auto& p:programs) CVI_RT_MemFree(rt,p.second);
+    programs.clear();
+    if (output) { CVI_RT_MemFree(rt,output);output=nullptr; }
+    for (auto& m:input) if (m) { CVI_RT_MemFree(rt,m);m=nullptr; }
+    if (rt) { CVI_RT_DeInit(rt);rt=nullptr; }
+  }
+  ~Impl() { cleanup(); }
+  CVI_RT_MEM compile(int c,int h,int w) {
+    Kernel k(rt);
+    emitSad(k,c,h,w,width,height,nd,tree,quality);
     uint32_t size=0;auto bytes=k.c->ops->acquire_cmdbuf(k.c,&size);
     if (!bytes || !size) throw std::runtime_error("Empty TPU command buffer");
     CVI_RT_MEM program=nullptr;
@@ -298,17 +367,7 @@ struct TpuStereoDownsample::Impl {
       for (int y=0;y<200;) {
         int h=std::min(16,200-y),c=std::min(8,(200-y)/h);
         Kernel k(rt);
-        auto in=k.alloc(c,h*2,640),out=k.alloc(c,h,320);
-        in->fmt=CVK_FMT_U8;out->fmt=CVK_FMT_U8;
-        cvk_tg_t gi{};gi.base_reg_index=2;gi.fmt=CVK_FMT_U8;gi.shape={1,unsigned(c),unsigned(h*2),640};
-        gi.stride={640*400,unsigned(h*2*640),640,1};
-        cvk_tdma_g2l_tensor_copy_param_t load{};load.src=&gi;load.dst=in;k.c->ops->tdma_g2l_tensor_copy(k.c,&load);
-        cvk_tiu_average_pooling_param_t pool{};pool.ifmap=in;pool.ofmap=out;pool.kh=pool.kw=2;
-        pool.stride_h=pool.stride_w=2;pool.avg_pooling_const=1;pool.rshift_bits=2;
-        k.c->ops->tiu_average_pooling(k.c,&pool);
-        cvk_tg_t go{};go.base_reg_index=3;go.fmt=CVK_FMT_U8;go.shape={1,unsigned(c),unsigned(h),320};
-        go.stride={320*200,unsigned(h*320),320,1};
-        cvk_tdma_l2g_tensor_copy_param_t store{};store.src=out;store.dst=&go;k.c->ops->tdma_l2g_tensor_copy(k.c,&store);
+        emitPool(k,c,h);
         uint32_t size=0;auto bytes=k.c->ops->acquire_cmdbuf(k.c,&size);CVI_RT_MEM program=nullptr;
         check(CVI_RT_LoadCmdbuf(rt,bytes,size,0,0,false,&program),"downsample load");
         tiles.push_back({y,c,h,program});y+=h*c;
