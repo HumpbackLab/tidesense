@@ -44,18 +44,22 @@ struct DepthRos::Impl {
   const bool joint;
   const unsigned domain;
   std::vector<uint8_t> latest;
-  VisualPose latest_pose;
+  std::unique_ptr<NearDepth> near_depth;
+  NearPair latest_pair;
   uint64_t poses=0;
   uint64_t stamp = 0, published = 0, connections = 0;
   std::atomic<uint64_t> dropped{0};
   std::atomic<bool> stop{false};
-  bool pending = false;
+  bool pending=false,pose_pending=false;
+  VisualPose pending_pose;
+  uint64_t pose_stamp=0;
   std::mutex mutex;
   std::condition_variable wake;
   std::thread worker;
 
-  Impl(const DepthIntrinsics& i,bool with_pose) : info(i), joint(with_pose),
+  Impl(const DepthIntrinsics& i,const StereoDepth* stereo,bool is_joint) : info(i), joint(is_joint),
       domain(number("ROS_DOMAIN_ID",0,0,232)), latest(size_t(i.width)*i.height*2),
+      near_depth(stereo ? new NearDepth(*stereo) : nullptr),
       worker(&Impl::run,this) {}
   ~Impl() {
     { std::lock_guard<std::mutex> lock(mutex); stop=true; }
@@ -63,7 +67,17 @@ struct DepthRos::Impl {
     std::cerr << "depth native-DDS: connections=" << connections << " published=" << published
               << " poses=" << poses << " overwritten_or_busy=" << dropped.load() << '\n';
   }
-  bool submit(uint64_t t, const cv::Mat& depth,const VisualPose& pose) {
+  bool submitPose(uint64_t t,const VisualPose& pose) {
+    if (!joint || t/1000000000ULL>INT32_MAX) throw std::runtime_error("Invalid pose submission");
+    std::lock_guard<std::mutex> lock(mutex);
+    if (pose_pending) ++dropped;
+    pending_pose=pose;
+    pose_stamp=t;
+    pose_pending=true;
+    wake.notify_one();
+    return true;
+  }
+  bool submit(uint64_t t, const cv::Mat& depth,const VisualPose& pose,const NearPair& pair) {
     if (t/1000000000ULL > INT32_MAX || depth.type() != CV_16UC1 ||
         depth.cols != info.width || depth.rows != info.height || !depth.isContinuous())
       throw std::runtime_error("Invalid ROS depth image or timestamp");
@@ -71,7 +85,12 @@ struct DepthRos::Impl {
     if (!lock.owns_lock()) { ++dropped; return false; }
     if (pending) ++dropped;
     std::memcpy(latest.data(),depth.data,latest.size());
-    latest_pose=pose;
+    if (near_depth) {
+      pose_pending=true;
+      pending_pose=pose;
+      pose_stamp=t;
+    }
+    latest_pair=pair;
     stamp = t; pending = true;
     lock.unlock(); wake.notify_one(); return true;
   }
@@ -154,33 +173,47 @@ struct DepthRos::Impl {
       ++connections;
       std::cerr << "depth native-DDS: ready domain=" << domain << " joint=" << joint << '\n';
       while (true) {
-        uint64_t t;
-        VisualPose visual;
+        uint64_t t=0,pt=0;
+        VisualPose current;
+        NearPair pair;
+        bool have_depth,have_pose;
         {
           std::unique_lock<std::mutex> lock(mutex);
-          wake.wait(lock,[this]{return pending || stop.load();});
-          if (stop && !pending) break;
-          t=stamp;
-          visual=latest_pose;
-          std::memcpy(image.data.data,latest.data(),latest.size());
-          pending=false;
+          wake.wait(lock,[this]{return pending || pose_pending || stop.load();});
+          if (stop && !pending && !pose_pending) break;
+          have_pose=pose_pending;
+          if (have_pose) {
+            current=pending_pose;
+            pt=pose_stamp;
+            pose_pending=false;
+          }
+          have_depth=pending;
+          if (have_depth) {
+            t=stamp;
+            pair=std::move(latest_pair);
+            std::memcpy(image.data.data,latest.data(),latest.size());
+            pending=false;
+          }
         }
-        if (joint) {
-          tracking.data=visual.valid;
+        if (have_pose) {
+          tracking.data=current.valid;
           check(rcl_publish(&tracking_pub,&tracking,nullptr),"tracking publish");
+          if (current.valid) {
+            pose.header.stamp.sec=int32_t(pt/1000000000ULL);
+            pose.header.stamp.nanosec=uint32_t(pt%1000000000ULL);
+            pose.pose.position.x=current.p[0];pose.pose.position.y=current.p[1];pose.pose.position.z=current.p[2];
+            pose.pose.orientation.x=current.q[0];pose.pose.orientation.y=current.q[1];
+            pose.pose.orientation.z=current.q[2];pose.pose.orientation.w=current.q[3];
+            check(rcl_publish(&pose_pub,&pose,nullptr),"pose publish");++poses;
+          }
         }
-        image.header.stamp.sec = int32_t(t/1000000000ULL);
-        image.header.stamp.nanosec = uint32_t(t%1000000000ULL);
-        camera.header.stamp = image.header.stamp;
+        if (!have_depth) continue;
+        if (near_depth) near_depth->merge(pair,cv::Mat(info.height,info.width,CV_16UC1,image.data.data));
+        image.header.stamp.sec=int32_t(t/1000000000ULL);
+        image.header.stamp.nanosec=uint32_t(t%1000000000ULL);
+        camera.header.stamp=image.header.stamp;
         check(rcl_publish(&info_pub,&camera,nullptr),"CameraInfo publish");
         check(rcl_publish(&image_pub,&image,nullptr),"depth publish");
-        if (joint && visual.valid) {
-          pose.header.stamp=image.header.stamp;
-          pose.pose.position.x=visual.p[0];pose.pose.position.y=visual.p[1];pose.pose.position.z=visual.p[2];
-          pose.pose.orientation.x=visual.q[0];pose.pose.orientation.y=visual.q[1];
-          pose.pose.orientation.z=visual.q[2];pose.pose.orientation.w=visual.q[3];
-          check(rcl_publish(&pose_pub,&pose,nullptr),"pose publish");++poses;
-        }
         ++published;
       }
     } catch (...) { cleanup(); throw; }
@@ -209,6 +242,9 @@ struct DepthRos::Impl {
     if (initialized) discard(rcl_init_options_fini(&options));
   }
 };
-DepthRos::DepthRos(const DepthIntrinsics& info,bool joint) : impl_(new Impl(info,joint)) {}
+DepthRos::DepthRos(const DepthIntrinsics& info) : impl_(new Impl(info,nullptr,false)) {}
+DepthRos::DepthRos(const StereoDepth& stereo,bool near_pass)
+    : impl_(new Impl(stereo.intrinsics(),near_pass ? &stereo : nullptr,true)) {}
 DepthRos::~DepthRos() = default;
-bool DepthRos::submit(uint64_t t, const cv::Mat& depth,const VisualPose& pose) { return impl_->submit(t,depth,pose); }
+bool DepthRos::submit(uint64_t t, const cv::Mat& depth,const VisualPose& pose,const NearPair& pair) { return impl_->submit(t,depth,pose,pair); }
+bool DepthRos::submitPose(uint64_t t,const VisualPose& pose) { return impl_->submitPose(t,pose); }

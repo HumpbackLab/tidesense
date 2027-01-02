@@ -18,6 +18,7 @@ struct DepthTiming {
 
 class StereoDepth {
  public:
+  // disparities=0 constructs rectification/calibration only.
   StereoDepth(const std::string& calibration, int width, int disparities, bool half_input = false);
   const DepthIntrinsics& intrinsics() const { return info_; }
   cv::Mat compute(const cv::Mat& left, const cv::Mat& right, DepthTiming* timing = nullptr);

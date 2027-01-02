@@ -148,7 +148,7 @@ C906Depth::C906Depth(const std::string& path):geometry_(path,DW,32,true),session
 }
 C906Depth::~C906Depth()=default;
 
-cv::Mat C906Depth::compute(const cv::Mat& left,const cv::Mat& right,PipelineTiming& timing) {
+cv::Mat C906Depth::compute(const cv::Mat& left,const cv::Mat& right,PipelineTiming& timing,NearPair* near_pair) {
   double start=cpu_ms();
   auto& s=*session_;
   auto& b=*s.b;
@@ -177,6 +177,12 @@ cv::Mat C906Depth::compute(const cv::Mat& left,const cv::Mat& right,PipelineTimi
                              " completed="+std::to_string(c.probe.completed));
   if (CVI_SYS_IonInvalidateCache(s.address(b.depth),b.depth,sizeof(b.depth)))
     throw std::runtime_error("Depth output invalidate");
+  if (near_pair) {
+    // depth_process cleans both rectified images before mailbox completion.
+    if (CVI_SYS_IonInvalidateCache(s.address(b.rect),b.rect,sizeof(b.rect)))
+      throw std::runtime_error("Rectified stereo invalidate");
+    *near_pair=NearDepth::reduce(cv::Mat(DH,DW,CV_8UC1,b.rect[0]),cv::Mat(DH,DW,CV_8UC1,b.rect[1]));
+  }
   auto depth=cv::Mat(DH,DW,CV_16UC1,b.depth).clone();
   timing={c.ticks[0]/25000.,c.ticks[1]/25000.,c.ticks[2]/25000.,
           c.ticks[3]/25000.,c.ticks[4]/25000.,cpu_ms()-start};

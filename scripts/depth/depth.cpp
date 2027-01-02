@@ -39,7 +39,7 @@ cv::Mat transform(const YAML::Node& n) {
 }
 
 StereoDepth::StereoDepth(const std::string& calibration, int width, int disparities, bool half_input) : half_input_(half_input) {
-  if ((width != 320 && width != 640) || disparities < 16 || disparities%16 || disparities >= width-15)
+  if ((width != 320 && width != 640) || (disparities && disparities < 16) || disparities%16 || disparities >= width-15)
     throw std::runtime_error("Use width 320/640 and disparities a multiple of 16 below width-15");
   if (half_input && width != 320) throw std::runtime_error("Half input requires 320 output");
   const cv::Size raw(640,400), size(width, width*5/8);
@@ -110,6 +110,7 @@ StereoDepth::StereoDepth(const std::string& calibration, int width, int disparit
               cv::BORDER_CONSTANT,cv::Scalar(0));
     cv::convertMaps(mx,my,map1_[i],map2_[i],CV_16SC2);
   }
+  if (!disparities) return; // Rectification only, e.g. learned stereo.
   bm_ = cv::StereoBM::create(disparities,15);
   bm_->setMinDisparity(0); bm_->setPreFilterType(cv::StereoBM::PREFILTER_XSOBEL);
   bm_->setPreFilterCap(31); bm_->setTextureThreshold(10); bm_->setUniquenessRatio(15);
@@ -176,6 +177,7 @@ std::array<cv::Mat,2> StereoDepth::rectify(const cv::Mat& left, const cv::Mat& r
 }
 
 cv::Mat StereoDepth::compute(const cv::Mat& left, const cv::Mat& right, DepthTiming* timing) {
+  if (!bm_) throw std::logic_error("Rectification-only geometry");
   mark(timing,0);
   rectify(left,right);
   const int ref = info_.reference;

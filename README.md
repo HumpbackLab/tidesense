@@ -39,7 +39,7 @@ TideSense 系列视觉惯性里程计（VIO）有双目版 **TideSense** 和单�
 | 双目模拟事件预览，50 fps，自动曝光与灯光锁相 | [事件相机档](scripts/uvc/README.md#双目模拟事件预览) |
 | 210 fps 高速双目模拟事件 | [events210](scripts/uvc/README.md#高速双目模拟事件) |
 | 毫米深度与 CameraInfo | [深度](scripts/depth/README.md) |
-| 共享帧 VIO 与 TPU 深度 | [联合模式](scripts/vio-depth/README.md) |
+| 共享帧 VIO 与 US³Net 双目 AI 深度 | [联合模式](scripts/vio-depth/README.md) |
 | C906 + TPU 双目深度与 A53 VIO（实验） | [C906 深度](scripts/c906-depth/README.md) |
 | 网页预览与设置 | [TideConfigurator](https://github.com/HumpbackLab/tide_configurator) |
 | 性能采样与硬件卸载实验 | [perf](scripts/perf/README.md)、[对比工具](scripts/vio-compare/README.md) |
@@ -74,6 +74,7 @@ build_all
 
 克隆脚本按清单下载各仓库，并初始化它们的子模块。
 构建使用已加载的 ROS 2，或通过 `TIDESENSE_ROS_SETUP` 指定 `setup.bash`；首次下载锁定依赖。
+构建前按[联合模式说明](scripts/vio-depth/README.md)准备 US³Net 模型，或设置 `TIDESENSE_US3NET_MODEL` 指向已编译的 BF16 模型。
 默认预装 SchurVINS、dataset、UVC、depth、vio-depth 和 perf。VIO、独立深度与联合模式均由 A53 通过原生 ROS 2 DDS 发布。
 
 整卡镜像：`install/soc_sg2002_tidesense_arm64_sd/tidesense-sdcard.img`。

@@ -8,8 +8,9 @@ class C906Depth {
  public:
   explicit C906Depth(const std::string& calibration);
   ~C906Depth();
+  const StereoDepth& geometry() const { return geometry_; }
   const DepthIntrinsics& intrinsics() const { return geometry_.intrinsics(); }
-  cv::Mat compute(const cv::Mat& left,const cv::Mat& right,PipelineTiming& timing);
+  cv::Mat compute(const cv::Mat& left,const cv::Mat& right,PipelineTiming& timing,NearPair* near_pair=nullptr);
  private:
   struct Session;
   StereoDepth geometry_;

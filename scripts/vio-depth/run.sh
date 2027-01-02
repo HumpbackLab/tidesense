@@ -10,4 +10,4 @@ for option in "$@"; do
 done
 # LiveImu resolves 'auto' through the same helper as the standalone VIO mode.
 export SCHUR_IMU_DEVICE="${SCHUR_IMU_DEVICE:-$("$here/bin/prepare-imu.sh")}"
-exec "$here/lib/ld-linux-aarch64.so.1" --library-path "$here/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$here/bin/tidesense_vio_depth" --camera-helper "$here/bin/schurvins_camera" "$@"
+exec "$here/lib/ld-linux-aarch64.so.1" --library-path "$here/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$here/bin/tidesense_vio_depth" --calibration "$here/calibration.yaml" --sensor-ini "$here/sensor_cfg.ini" --model "$here/us3net.cvimodel" --camera-helper "$here/bin/schurvins_camera" "$@"

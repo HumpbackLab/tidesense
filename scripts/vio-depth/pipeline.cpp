@@ -50,11 +50,12 @@ cv::Mat DepthPipeline::quality(const SadResult& result,const cv::Mat& filtered,i
   cv::filterSpeckles(disparity,-16,100,32);
   return disparity;
 }
-std::array<cv::Mat,2> DepthPipeline::prepare(const cv::Mat& left,const cv::Mat& right,PipelineTiming& timing) {
+std::array<cv::Mat,2> DepthPipeline::prepare(const cv::Mat& left,const cv::Mat& right,PipelineTiming& timing,NearPair* near_pair) {
   timing={};uint64_t cpu_start=cpu();auto start=Clock::now();SadTiming down;
   auto reduced=downsample_.run(left,right,down);auto a=Clock::now();
   auto rect=geometry_.rectify(reduced[0],reduced[1]);auto b=Clock::now();
   int ref=geometry_.intrinsics().reference;
+  if (near_pair) *near_pair=NearDepth::reduce(rect[ref],rect[1-ref]);
   std::array<cv::Mat,2> filtered{{prefilter(rect[ref]),prefilter(rect[1-ref])}};
   timing.downsample=elapsed(start,a);timing.rectify=elapsed(a,b);timing.prefilter=elapsed(b,Clock::now());
   timing.cpu=(cpu()-cpu_start)*1e-6;return filtered;
