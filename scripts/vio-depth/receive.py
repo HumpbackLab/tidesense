@@ -10,7 +10,8 @@ import numpy as np
 import rclpy
 from geometry_msgs.msg import PoseStamped
 from sensor_msgs.msg import Image, CameraInfo
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from std_msgs.msg import Bool
+from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 
 
 def main():
@@ -19,6 +20,7 @@ def main():
     parser.add_argument('--output', type=Path, help='NEW directory for JSON and lossless depth PNGs')
     parser.add_argument('--min-pairs', type=int, default=1)
     parser.add_argument('--require-hz', type=float, default=0)
+    parser.add_argument('--require-tracking', action='store_true', help='Require at least one tracking status message')
     args = parser.parse_args()
     if not math.isfinite(args.seconds) or args.seconds <= 0 or args.min_pairs < 0 or not 0 <= args.require_hz <= 100:
         parser.error('Invalid duration, pair count or rate')
@@ -74,7 +76,13 @@ def main():
         while len(pending) > 200:
             pending.pop(next(iter(pending)))
 
+    tracking = dict(valid=0, lost=0)
+
+    def on_tracking(msg):
+        tracking['valid' if msg.data else 'lost'] += 1
+
     subscriptions = [
+        node.create_subscription(Bool, '/tidesense/tracking', on_tracking, qos_profile_sensor_data),
         node.create_subscription(Image, '/tidesense/depth/image_raw', lambda m: receive(m, 'image'), qos),
         node.create_subscription(CameraInfo, '/tidesense/depth/camera_info', lambda m: receive(m, 'info'), qos),
         node.create_subscription(PoseStamped, '/tidesense/pose', lambda m: receive(m, 'pose'), qos),
@@ -100,7 +108,9 @@ def main():
         return dict(count=len(rows), acquisition_hz=(len(rows)-1)*1e9/int(stamps[-1]-stamps[0]),
                     received_hz=(len(rows)-1)/(rows[-1]['received']-rows[0]['received']),
                     interval_p50_ms=float(np.median(intervals)), interval_p99_ms=float(np.percentile(intervals, 99)))
-    summary = dict(depth=stats(depth_rows), pose=stats(pose_rows), joined=stats(joined), errors=errors)
+    if args.require_tracking and not sum(tracking.values()):
+        errors.append('No tracking status received')
+    summary = dict(tracking=tracking, depth=stats(depth_rows), pose=stats(pose_rows), joined=stats(joined), errors=errors)
     if args.output:
         (args.output / 'results.json').write_text(json.dumps(dict(summary=summary, camera=camera_info,
             depth=depth_rows, poses=pose_rows, joined=joined), indent=2)+'\n')

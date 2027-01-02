@@ -9,14 +9,14 @@ scripts/c906/build.sh --lk-probe
 python3 scripts/vio-compare/openvins/build_tpu.py --arch a53
 python3 scripts/vio-compare/openvins/build_live.py \
   --core-build install/openvins-c906-tpu/build-a53 \
-  --output install/openvins-c906-tpu/live/bin/openvins_live --micro-ros on
+  --output install/openvins-c906-tpu/live/bin/openvins_live --ros-backend native-dds
 ```
 
 安装 `openvins_live.stripped` 为 `live/bin/openvins_live`。停止其他相机和 TPU 用户，在板端独占运行。
 
 ```sh
 cd /mnt/data/openvins-c906-tpu/live
-OPENVINS_MICRO_ROS=0 ./with-tpu.sh ./run-live.sh \
+OPENVINS_ROS=0 ./with-tpu.sh ./run-live.sh \
   config/estimator_config.yaml /mnt/data/sensor_cfg.ini auto pose.csv 0
 ```
 
@@ -31,14 +31,14 @@ scripts/c906/build.sh --lk-probe
 python3 scripts/vio-compare/openvins/build_tpu.py --arch a53
 python3 scripts/vio-compare/openvins/build_live.py \
   --core-build install/openvins-c906-tpu/build-a53 \
-  --output install/openvins-c906-tpu/live/bin/openvins_live --micro-ros on
+  --output install/openvins-c906-tpu/live/bin/openvins_live --ros-backend native-dds
 ```
 
 Install `openvins_live.stripped` as `live/bin/openvins_live`. Stop all other camera and TPU users before running on the board.
 
 ```sh
 cd /mnt/data/openvins-c906-tpu/live
-OPENVINS_MICRO_ROS=0 ./with-tpu.sh ./run-live.sh \
+OPENVINS_ROS=0 ./with-tpu.sh ./run-live.sh \
   config/estimator_config.yaml /mnt/data/sensor_cfg.ini auto pose.csv 0
 ```
 

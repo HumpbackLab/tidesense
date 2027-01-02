@@ -1,4 +1,4 @@
-// Native TideSense capture, FP64 OpenVINS backend, optional micro-ROS poses.
+// Native TideSense capture, FP64 OpenVINS backend, optional native ROS 2 poses.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -24,7 +24,7 @@
 #include "live_camera.hpp"
 #include "live_imu.hpp"
 #include "imu_intrinsics.hpp"
-#include "micro_ros_bridge.hpp"
+#include "ros_bridge.hpp"
 #ifdef OPENVINS_C906_TPU_LK
 #include "tpu_lk.hpp"
 #ifdef OPENVINS_C906_FRONTEND
@@ -65,22 +65,13 @@ uint64_t shifted(uint64_t stamp, int64_t offset) {
     throw std::runtime_error("Timestamp offset out of range");
   return uint64_t(int64_t(stamp) + offset);
 }
-void bridge_environment() {
-  for (const char* suffix : {"", "_AGENT", "_PORT", "_DOMAIN"}) {
-    const auto openvins = std::string("OPENVINS_MICRO_ROS") + suffix;
-    const auto shared = std::string("SCHUR_MICRO_ROS") + suffix;
-    const char* value = std::getenv(openvins.c_str());
-    if (value) setenv(shared.c_str(), value, 1);
-    else if (!*suffix) setenv(shared.c_str(), "0", 1);
-  }
-}
 }
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string(argv[1]) == "--help") {
     std::cout << "openvins_live CONFIG.yaml SENSOR.ini IMU_DEVICE POSES.csv [FRAMES]\n"
-              << "FP64 backend, original EKF products; optional OPENVINS_MICRO_ROS=1\n"
-              << "micro-ROS compiled: " << (MicroRosBridge::compiled() ? "yes" : "no") << '\n';
+              << "FP64 backend, original EKF products; optional OPENVINS_ROS=1\n"
+              << "native ROS 2 compiled: " << (RosBridge::compiled() ? "yes" : "no") << '\n';
     return 0;
   }
   if (argc != 5 && argc != 6) {
@@ -94,7 +85,8 @@ int main(int argc, char** argv) {
     if (mode && std::string(mode) != "original")
       throw std::runtime_error("Live runner requires OPENVINS_EKF_MA_MODE=original (FP64)");
     setenv("OPENVINS_EKF_MA_MODE", "original", 1);
-    bridge_environment();
+    const char* ros = std::getenv("OPENVINS_ROS");
+    setenv("SCHUR_ROS", ros ? ros : "0", 1);
     const std::string config_path=argv[1];
     const auto slash=config_path.find_last_of('/');
     const std::string directory=slash==std::string::npos ? "." : config_path.substr(0,slash);
@@ -135,12 +127,12 @@ int main(int argc, char** argv) {
     if (!camera.next(startup, interrupted)) return 0;
     LiveImu imu(argv[3]);
     const uint64_t ready_ns = clock_ns(CLOCK_MONOTONIC) + 100000000ULL;
-    // Fork the camera helper before starting the micro-ROS communication thread.
-    MicroRosBridge bridge;
+    // Fork the camera helper before starting the native ROS 2 communication thread.
+    RosBridge bridge;
     const int64_t ros_offset = int64_t(clock_ns(CLOCK_REALTIME)) - int64_t(clock_ns(CLOCK_MONOTONIC));
     std::cerr << "openvins: precision=fp64 original, FP64 products/covariance/solve/writeback, num_pts=" << options.num_pts
               << " per_camera_target=" << options.num_pts / 2 << " right_rotation=180 camera_offset_ns=" << camera_offset
-              << " micro_ros=" << bridge.enabled() << " ZUPT_startup=" << options.try_zupt << '\n';
+              << " ros=" << bridge.enabled() << " ZUPT_startup=" << options.try_zupt << '\n';
 #ifdef OPENVINS_C906_TPU_LK
     std::cerr << "openvins: tpu_lk=" << ov_core::TpuLk::enabled()
               << " lookahead_pipeline=" << ov_core::TpuLk::pipeline()

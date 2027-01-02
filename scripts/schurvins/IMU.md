@@ -6,7 +6,7 @@
 ## 设备运行
 
 ```sh
-cd /mnt/data/schurvins-gcc11-static-micro-ros
+cd /mnt/data/schurvins-gcc11-native-dds
 # 独立检查 IMU 频率、数据递增和静止重力模长，测试时保持板子静止
 ./run.sh --imu-test auto 10
 # 真实双目 + IMU 输入测试，使用占位标定，不输出位姿
@@ -16,7 +16,7 @@ cd /mnt/data/schurvins-gcc11-static-micro-ros
 ```
 
 以上使用默认 SD 镜像路径及随包的当前测试板参数；其他硬件需换成本板标定。
-关闭 micro-ROS 编译的独立包目录为 `/mnt/data/schurvins-gcc11-static`。
+关闭 ROS 2 编译的独立包目录为 `/mnt/data/schurvins-gcc11-static`。
 
 `auto` 在物理 SPI2 控制器 `0x041a0000` 下查找 `sc7u22` 或 `lsm6dso`。
 也可直接指定对应的 `/dev/iio:deviceN`。
@@ -116,13 +116,13 @@ defconfig sg2002_tidesense_arm64_sd
 build_kernel
 clean_osdrv
 build_osdrv
-SCHUR_WITH_MICRO_ROS=ON scripts/schurvins/build.sh
+scripts/schurvins/build.sh
 ```
 
 需配套更新 SD 第一分区的 `boot.sd` 和根文件系统 `/mnt/system/ko/` 下的模块，
 再重启。**SD 第一分区必须复制 `install/soc_sg2002_tidesense_arm64_sd/rawimages/boot.sd`**
 （FIT 魔数 `d0 0d fe ed`），不能复制上一级带 `CIMG` 升级头的同名文件，否则 U-Boot 无法启动。
-仅替换应用无法提供 IIO 中断时间戳。SchurVINS 的 ON/OFF micro-ROS 版本都使用 IIO。
+仅替换应用无法提供 IIO 中断时间戳。SchurVINS 启用或关闭 ROS 2 时都使用 IIO。
 本次板端旧启动镜像与旧模块备份在 `/mnt/data/sc7u22-iio-backup/boot.sd.before-iio`
 和 `/mnt/data/sc7u22-iio-backup/ko.before-iio.tar`。
 回退时将旧 `boot.sd` 复制回挂载的 SD 第一分区，恢复匹配的模块，再同步并重启。

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pipeline.hpp"
-#include "combined_ros.hpp"
+#include "depth_ros.hpp"
 #include "live_camera.hpp"
 #include "live_imu.hpp"
 #include "imu_intrinsics.hpp"
@@ -91,8 +91,8 @@ int main(int argc,char** argv) try {
         "  [--detector-min-level 0|1] [--fast-threshold 5..50]\n"
         "  [--features 30..120] [--seeds FEATURES..240] [--keyframes 2..5] [--window 2..4]\n"
         "Shared FSIN pair: SchurVINS 640x400 on A53, TPU area resize 320x200 + D32 SAD.\n"
-        "micro-ROS: SCHUR_MICRO_ROS_AGENT=HOST_IP, optional SCHUR_MICRO_ROS_PORT/DOMAIN.\n"
-        "Topics: /tidesense/pose (T_W_B), /tidesense/depth/image_raw (16UC1 mm), depth/camera_info.\n"
+        "Native ROS 2 / Cyclone DDS: ROS_DOMAIN_ID=0..232, optional CYCLONEDDS_URI.\n"
+        "Topics: /tidesense/tracking, /tidesense/pose (T_W_B), /tidesense/depth/image_raw (16UC1 mm), depth/camera_info.\n"
         "Same acquisition stamp; pose only during tracking. --no-ros is for profiling.\n";return 0;
     }
     if(option=="--no-ros") { no_ros=true;continue; }
@@ -141,8 +141,8 @@ int main(int argc,char** argv) try {
   svo::FrameHandlerStereo vio(base,depth,detector,init,svo::StereoTriangulationOptions(),reproj,svo::FeatureTrackerOptions(),cams);
   vio.setImuHandler(imu);vio.start();
   DepthWorker worker(calibration);
-  std::unique_ptr<CombinedRos> ros;
-  if(!no_ros) ros.reset(new CombinedRos(worker.intrinsics()));
+  std::unique_ptr<DepthRos> ros;
+  if(!no_ros) ros.reset(new DepthRos(worker.intrinsics(),true));
   std::ofstream profile;
   if(!profile_path.empty()) {
     profile.exceptions(std::ios::failbit|std::ios::badbit);profile.open(profile_path);

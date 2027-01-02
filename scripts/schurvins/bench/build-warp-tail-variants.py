@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Build isolated A53 warp tail variants from an existing GCC11 micro-ROS core.
-Run the micro-ROS build with existing NEON options and benchmarks enabled first.
+"""Build isolated A53 warp tail variants from an existing GCC11 native DDS core.
+Run the native DDS build with existing NEON options and benchmarks enabled first.
 Does not install or replace the production executable. New options are controlled
 per object, so the existing core's tail-option value does not affect the baseline.
 """
@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output', type=Path, required=True)
 args = parser.parse_args()
 sdk = Path(__file__).resolve().parents[3]
-core = sdk / 'install/schurvins-gcc11-static/core-micro-ros'
+core = sdk / 'install/schurvins-gcc11-static/core-native-dds'
 cache = (core / 'CMakeCache.txt').read_text()
 for opt in ['HALFSAMPLE', 'ZMSSD', 'FAST10', 'ALIGN2D', 'ALIGN2D_HESSIAN', 'WARP_AFFINE']:
     if f'SCHUR_OPT_{opt}_NEON:BOOL=ON' not in cache:

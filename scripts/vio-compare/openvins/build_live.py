@@ -16,7 +16,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--core-build", type=Path, default=SDK / "install/openvins-backend-f32/a53-fp64/build")
     parser.add_argument("--output", type=Path, default=SDK / "install/openvins-live-fp64/bin/openvins_live")
-    parser.add_argument("--micro-ros", choices=("on", "off"), default="on")
+    parser.add_argument("--ros-backend", choices=("native-dds", "none"), default="native-dds")
     args = parser.parse_args()
     core = args.core_build.resolve()
     cache = (core / "CMakeCache.txt").read_text()
@@ -50,19 +50,18 @@ def main():
     sensor = SDK / "scripts/schurvins"
     compile_flags = arguments["CXX_DEFINES"] + arguments["CXX_INCLUDES"] + arguments["CXX_FLAGS"]
     compile_flags += [f"-I{sensor}"]
-    micro = SDK / "install/micro-ros/firmware/build"
-    micro_flags = []
-    if args.micro_ros == "on":
-        if not (micro / "libmicroros.a").is_file():
-            raise RuntimeError("Build micro-ROS first: scripts/schurvins/micro_ros/build.sh")
-        micro_flags = ["-DSCHUR_WITH_MICRO_ROS=1", f"-I{micro / 'include'}"]
-        micro_flags += [f"-I{p}" for p in sorted((micro / "include").iterdir()) if p.is_dir()]
-    sources = [HERE / "run_live.cpp", sensor / "live_camera.cpp", sensor / "../../tide_cam/recording/sg2002/live_imu.cpp", sensor / "micro_ros_bridge.cpp"]
+    native = args.ros_backend == "native-dds"
+    ros_lib = SDK / "install/native-dds/ws/install/lib"
+    bridge = SDK / "install/schurvins-gcc11-static/core-native-dds/libschurvins_ros.a"
+    if native and not bridge.is_file():
+        raise RuntimeError("Build the native ROS 2 bridge first with scripts/schurvins/build.sh")
+    sources = [HERE / "run_live.cpp", sensor / "live_camera.cpp", SDK / "tide_cam/recording/sg2002/live_imu.cpp"]
+    if not native:
+        sources.append(sensor / "ros_bridge_none.cpp")
     objects = []
     for path in sources:
         obj = objects_dir / (path.stem + ".o")
-        extra = micro_flags if path.name == "micro_ros_bridge.cpp" else []
-        command = [compiler, *compile_flags, *extra, "-c", str(path), "-o", str(obj)]
+        command = [compiler, *compile_flags, "-c", str(path), "-o", str(obj)]
         print("Compile", path, flush=True)
         subprocess.run(command, check=True)
         objects.append(str(obj))
@@ -74,22 +73,33 @@ def main():
         if token == "-o":
             index += 2
             continue
-        if not token.endswith(".o"):
+        if not token.endswith(".o") and not (native and token == "-static"):
             dependencies.append(token)
         index += 1
     yaml_library = SDK / "install/schurvins-gcc11-static/stage/lib/libyaml-cpp.a"
     if not yaml_library.is_file():
         raise RuntimeError("Missing A53 yaml-cpp dependency")
     command = [compiler, *objects, "-o", str(output), *dependencies, str(yaml_library)]
-    if args.micro_ros == "on":
-        command += [str(micro / "libmicroros.a")]
+    if native:
+        command += [str(bridge), f"-L{ros_lib}", f"-Wl,-rpath-link,{ros_lib}",
+                    "-lrclc", "-lrcl", "-lrcutils", "-lrmw", "-lrosidl_runtime_c",
+                    "-lgeometry_msgs__rosidl_generator_c", "-lgeometry_msgs__rosidl_typesupport_c",
+                    "-lstd_msgs__rosidl_generator_c", "-lstd_msgs__rosidl_typesupport_c"]
     command += ["-lpthread", "-ldl", "-lrt", "-lm"]
     print("Link", output, flush=True)
     subprocess.run(command, cwd=core, check=True)
     stripped = output.with_name(output.name + ".stripped")
     strip = compiler.removesuffix("g++") + "strip"
     subprocess.run([strip, "--strip-debug", "-o", str(stripped), str(output)], check=True)
-    manifest = dict(core_build=str(core), precision="fp64", ekf_ma_mode="original", micro_ros=args.micro_ros,
+    package = output.parent.parent
+    if native:
+        subprocess.run(["python3", str(sensor / "native_dds/package-runtime.py"),
+                        str(package / "lib"), "--binary", str(stripped)], check=True)
+        shutil.copytree(SDK / "install/native-dds/licenses", package / "licenses/native-dds", dirs_exist_ok=True)
+        shutil.copy2(SDK / "scripts/depth/native-env.sh", package / "native-env.sh")
+    else:
+        (package / "native-env.sh").unlink(missing_ok=True)
+    manifest = dict(core_build=str(core), precision="fp64", ekf_ma_mode="original", ros_backend=args.ros_backend,
                     c906_tpu_lk="OPENVINS_C906_TPU_LK:BOOL=ON" in cache,
                     c906_frontend="OPENVINS_C906_FRONTEND:BOOL=ON" in cache,
                     qr7point="OPENVINS_FRONT_QR7POINT:BOOL=ON" in cache,

@@ -78,7 +78,7 @@ The clone script downloads the repositories in the manifest and initializes thei
 The build uses the sourced ROS 2 environment, or the `setup.bash` specified by `TIDESENSE_ROS_SETUP`.
 Pinned dependencies are downloaded on the first build.
 SchurVINS, dataset, UVC, depth, vio-depth, and perf are preinstalled by default;
-micro-ROS communication is disabled at runtime by default.
+The A53 publishes VIO, standalone depth and combined output over native ROS 2 DDS.
 
 SD card image: `install/soc_sg2002_tidesense_arm64_sd/tidesense-sdcard.img`.
 It contains BOOT, ROOTFS, and DATA partitions; DATA expands automatically on the first boot.

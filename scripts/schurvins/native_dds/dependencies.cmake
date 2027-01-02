@@ -1,0 +1,12 @@
+# Shared native ROS 2 dependencies for A53 VIO and depth applications.
+get_filename_component(_sdk "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+set(SCHUR_NATIVE_DDS_ROOT "${_sdk}/install/native-dds/ws/install" CACHE PATH "Target native ROS 2 runtime")
+list(PREPEND CMAKE_PREFIX_PATH "${SCHUR_NATIVE_DDS_ROOT}")
+set(RMW_IMPLEMENTATION rmw_cyclonedds_cpp CACHE STRING "Native DDS implementation" FORCE)
+set(RCL_LOGGING_IMPLEMENTATION rcl_logging_noop CACHE STRING "Native DDS logging" FORCE)
+find_package(ament_cmake REQUIRED)
+find_package(rcl REQUIRED)
+find_package(rclc REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)

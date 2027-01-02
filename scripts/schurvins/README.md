@@ -12,7 +12,7 @@ SG2002 上的双目惯性里程计。默认采集 640×400 图像，通过原生
 JOBS=4 scripts/schurvins/build.sh
 ```
 
-换板后用 TideConfigurator 应用[本机标定](CALIBRATION.md)。构建时可设置 `SCHUR_ROS_BACKEND=micro-ros` 使用 [micro-ROS](MICRO-ROS.md)，或用 `none` 关闭 ROS 支持。
+换板后用 TideConfigurator 应用[本机标定](CALIBRATION.md)。只需要无 ROS 的估计器时可设置 `SCHUR_ROS_BACKEND=none`。
 
 ## 实时运行
 
@@ -40,7 +40,7 @@ U10 TX 接飞控 RX，确认电平兼容、共地，匹配波特率与系统 ID�
 在实时命令末尾加 `--record /mnt/data/vio-record`，使用新目录。正常退出后在同一程序目录下[回放](RECORDING.md)。
 
 ```sh
-SCHUR_MICRO_ROS=0 ./run.sh --replay /mnt/data/vio-record /mnt/data/replay-poses.csv
+SCHUR_ROS=0 ./run.sh --replay /mnt/data/vio-record /mnt/data/replay-poses.csv
 ```
 
 ## English
@@ -55,7 +55,7 @@ SchurVINS runs stereo visual-inertial odometry on SG2002. It captures 640×400 i
 JOBS=4 scripts/schurvins/build.sh
 ```
 
-Use TideConfigurator to apply [calibration for your board](CALIBRATION.md). Set `SCHUR_ROS_BACKEND=micro-ros` at build time for [micro-ROS](MICRO-ROS.md), or `none` to omit ROS support.
+Use TideConfigurator to apply [calibration for your board](CALIBRATION.md). Set `SCHUR_ROS_BACKEND=none` at build time to omit ROS support.
 
 ### Live operation
 
@@ -83,5 +83,5 @@ Use FRD for [PX4](https://docs.px4.io/main/en/ros/external_position_estimation).
 Append `--record /mnt/data/vio-record` to the live command using a new directory. After a clean stop, [replay](RECORDING.md) from the same program directory.
 
 ```sh
-SCHUR_MICRO_ROS=0 ./run.sh --replay /mnt/data/vio-record /mnt/data/replay-poses.csv
+SCHUR_ROS=0 ./run.sh --replay /mnt/data/vio-record /mnt/data/replay-poses.csv
 ```

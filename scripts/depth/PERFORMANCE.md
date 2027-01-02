@@ -99,18 +99,17 @@ UVC 的 `scripts/uvc/camera.c` 已使用 `CVI_SYS_MmapCache` 加
 
 新增工具：`scripts/depth/profile-board.sh`、`scripts/depth/analyze-profile.py`。
 先用 `scripts/depth/build.sh` 构建；未剥离 ELF 保留在
-`install/tidesense-depth-build/tidesense_depth`。
+`install/tidesense-depth-native-build/tidesense_depth`。
 将该 ELF 的 stripped 副本及采样脚本放入板端独立目录，**必须保存同一链接产物的原始 ELF**。
 
-电脑端启动已有 Humble micro-ROS Agent 和 `receive.py`，然后在板端执行：
+电脑端加载 ROS 2 Humble，运行 `receive.py`。在板端执行以下命令。
 
 ```sh
-SCHUR_MICRO_ROS_AGENT=192.168.123.2 \
-  sh /mnt/data/depth-perf-20261023/profile-board.sh \
+sh /mnt/data/depth-perf-20261023/profile-board.sh \
   /mnt/data/depth-perf-20261023 640 example-640 18
 ```
 
-换用未运行 Agent 的端口可以测无发送对照。设置 `DEPTH_PERF_SYSTEM=1`
+停止订阅可测无订阅者的对照组。设置 `DEPTH_PERF_SYSTEM=1`
 可做包含内核的全系统 cycles 采样，脚本会同步保存当前 `/proc/kallsyms`。
 普通采样为 `cycles:u,L1-dcache-load-misses:u`、每事件 499 Hz，
 采样数据和阶段 CSV 先写 tmpfs，停止应用后复制到 DATA 分区。

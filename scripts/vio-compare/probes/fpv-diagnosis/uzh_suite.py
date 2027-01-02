@@ -186,7 +186,7 @@ def run_native(binary, variant, data, output, timeout):
     calibration = data / ('calibration.yaml' if variant == 'baseline' else 'matched-imu.yaml')
     command = [str(binary), str(calibration), str(data / 'stereo.csv'), str(data / 'imu.csv'), str(output / 'poses.csv')]
     env = {k: v for k, v in os.environ.items() if not k.startswith('SCHUR_')}
-    settings = {'SCHUR_MICRO_ROS': '0', 'SCHUR_PREDICTION': '0', 'SCHUR_TIMING_CSV': str(output / 'timing.csv'), **VARIANTS[variant]}
+    settings = {'SCHUR_ROS': '0', 'SCHUR_PREDICTION': '0', 'SCHUR_TIMING_CSV': str(output / 'timing.csv'), **VARIANTS[variant]}
     env.update(settings)
     atomic_json(output / 'run.json', {'command': command, 'environment': settings, 'calibration_sha256': sha256(calibration)})
     started = time.monotonic()

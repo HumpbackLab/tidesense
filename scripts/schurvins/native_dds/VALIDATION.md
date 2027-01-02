@@ -1,6 +1,14 @@
 # VIO ROS 后端验证
 
-## VIO 编译后端接入验证
+## 2026-12-25 原生 ROS 2
+
+发布后端统一为 `native-dds`。独立 VIO 仍可选 `none` 关闭 ROS。基准程序直接链接生产用 `ros_bridge_native.cpp`，在 SG2002 上以 200 Hz 生成位姿，经 USB RNDIS 发送至 ROS 2 Humble。预热 5 秒后的 5 秒内收到 1000/1000 个样本，无重复或校验错误。该测试只测通信，不包含相机与估计器。
+
+## 历史对照数据
+
+以下记录对应迁移前的 SDK，旧后端及其 Agent 已从构建中移除。
+
+### VIO 编译后端接入验证
 
 2026-10-26：`SCHUR_ROS_BACKEND=micro-ros|native-dds|none` 三种完整 VIO 构建和安装包均生成并在 SG2002 验证。
 VIO 使用公共 RosBridge 接口；micro-ROS 与 none 保持全静态 ELF，native-dds 使用静态估计器和私有 ROS 动态运行库。
