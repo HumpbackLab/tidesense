@@ -11,21 +11,11 @@ esac
 work="$sdk/install/schurvins-gcc11-static"
 stage="$work/stage"
 out="$sdk/install/soc_sg2002_tidesense_arm64_sd/schurvins-gcc11-static"
-backend=${SCHUR_ROS_BACKEND:-}
-if [[ -z "$backend" ]]; then
-  case "${SCHUR_WITH_MICRO_ROS:-}" in
-    ON) backend=micro-ros ;;
-    OFF) backend=none ;;
-    '') backend=native-dds ;;
-    *) echo 'SCHUR_WITH_MICRO_ROS must be ON or OFF' >&2; exit 2 ;;
-  esac
-fi
-micro_ros=OFF
+backend=${SCHUR_ROS_BACKEND:-native-dds}
 case "$backend" in
   none) core="$work/core" ;;
-  micro-ros) micro_ros=ON; core="$work/core-micro-ros"; out="$out-micro-ros" ;;
   native-dds) core="$work/core-native-dds"; out="$sdk/install/soc_sg2002_tidesense_arm64_sd/schurvins-gcc11-native-dds" ;;
-  *) echo 'SCHUR_ROS_BACKEND must be micro-ros, native-dds or none' >&2; exit 2 ;;
+  *) echo 'SCHUR_ROS_BACKEND must be native-dds or none' >&2; exit 2 ;;
 esac
 deps="$sdk/install/schurvins-build/deps"
 jobs=${JOBS:-4}
@@ -98,9 +88,7 @@ cmake -S "$deps/opencv-$OPENCV_VERSION" -B "$work/opencv" "${common[@]}" \
   -DCPU_BASELINE=NEON
 cmake --build "$work/opencv" -j"$jobs"
 cmake --install "$work/opencv"
-if [[ "$backend" == micro-ros ]]; then
-  "$here/micro_ros/build.sh"
-elif [[ "$backend" == native-dds ]]; then
+if [[ "$backend" == native-dds ]]; then
   "$here/native_dds/build.sh"
 fi
 ros_args=()
@@ -154,17 +142,9 @@ cp "$here/board-test-imu.log" "$here/IMU.md" "$here/CAMERA.md" "$here/camera-smo
 mkdir -p "$out/licenses" "$out/tests"
 cp "$here/tests/PREDICTION-VALIDATION.md" "$out/tests/"
 cp "$here/native_dds/VALIDATION.md" "$out/tests/ROS-BACKENDS-VALIDATION.md"
-cp "$here/MICRO-ROS.md" "$here/CALIBRATION.md" "$here/CALIBRATION-VALIDATION.md" "$out/"
-cp "$here/micro_ros/VALIDATION.md" "$out/MICRO-ROS-VALIDATION.md"
+cp "$here/CALIBRATION.md" "$here/CALIBRATION-VALIDATION.md" "$out/"
+rm -f "$out/MICRO-ROS.md" "$out/MICRO-ROS-VALIDATION.md"
 cp "$sdk/scripts/calibration/sc7u22-imu.yaml.example" "$out/"
-if [[ "$micro_ros" == ON ]]; then
-  mkdir -p "$out/licenses/micro-ROS"
-  cp -a "$sdk/install/micro-ros/firmware/build/licenses/." "$out/licenses/micro-ROS/"
-  cp "$here/micro_ros/sources.repos" "$out/micro-ros-sources.repos"
-  cp "$here/micro_ros/0001-isolate-client-key-rng.patch" "$out/micro-ros-rng.patch"
-  cp "$here/micro_ros/colcon.meta" "$out/micro-ros-colcon.meta"
-  cp "$here/micro_ros/calibration-agent.xml" "$here/micro_ros/calibration-cyclone.xml" "$out/"
-fi
 if [[ "$backend" == native-dds ]]; then
   cp "$here/native_dds/README.md" "$out/NATIVE-DDS.md"
   cp "$here/native_dds/VALIDATION.md" "$out/NATIVE-DDS-VALIDATION.md"
@@ -203,7 +183,7 @@ cp /usr/share/common-licenses/GPL-3 "$out/licenses/GPL-3" 2>/dev/null || true
   printf 'LIVE_CAMERA=tide_cam_in_process_dimensions_from_calibration\nLIVE_IMU=SPI2_IIO_INT1_SC7U22_or_LSM6DSO\nCAMERA_SYNC=hardware_trigger\n'
   printf 'IMU_INPUT_DOMAIN=raw_si\nIMU_INTRINSICS=single_stage\n'
   printf 'SCHUR_STATIC=%s\nSOURCE=%s\n' ON "$(git -C "$sdk/SchurVINS" rev-parse HEAD)"
-  printf 'SCHUR_ROS_BACKEND=%s\nROS_RUNTIME_DEFAULT=%s\nSCHUR_WITH_MICRO_ROS=%s\nMICRO_ROS_RUNTIME_DEFAULT=OFF\n' "$backend" "$([[ "$backend" == native-dds ]] && echo ON || echo OFF)" "$micro_ros"
+  printf 'SCHUR_ROS_BACKEND=%s\nROS_RUNTIME_DEFAULT=%s\n' "$backend" "$([[ "$backend" == native-dds ]] && echo ON || echo OFF)"
 } > "$out/BUILD-INFO"
 tar -C "$(dirname "$out")" -cf "$out-a53.tar" "$(basename "$out")"
 printf '\nBuilt: %s\nPackage: %s-a53.tar\n' "$out" "$out"

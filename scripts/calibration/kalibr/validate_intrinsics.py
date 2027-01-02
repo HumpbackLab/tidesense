@@ -139,7 +139,7 @@ def main():
                 stream.write(row[0] + ',' + ','.join(format(v, '.17g') for v in value) + '\n')
         run = data / 'schur'; run.mkdir()
         command = [str(args.binary), str(out / 'native.yaml'), str(data / 'stereo.csv'), str(data / 'imu.csv'), str(run / 'poses.csv')]
-        runtime = dict(SCHUR_MICRO_ROS='0', SCHUR_PREDICTION='0', SCHUR_TIMING_CSV=str(run / 'timing.csv'))
+        runtime = dict(SCHUR_ROS='0', SCHUR_PREDICTION='0', SCHUR_TIMING_CSV=str(run / 'timing.csv'))
         env = {k: v for k, v in os.environ.items() if not k.startswith('SCHUR_')}; env.update(runtime)
         save(run / 'command.json', dict(command=command, environment=runtime,
                                        imu_sha256=sha256(data / 'imu.csv'), stereo_sha256=sha256(data / 'stereo.csv')))

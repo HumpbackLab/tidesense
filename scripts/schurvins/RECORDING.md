@@ -1,16 +1,16 @@
 # VIO 输入录制与离线回放
 
 标定和完整数据集使用 [通用原始录制器](../dataset/README.md)。本入口保存 VIO 实际消费的输入，用于复现初始化后转动/平移发散等问题。录制默认关闭，在 `--vio` 命令末尾增加
-`--record NEW_DIR` 开启；micro-ROS 开关独立，录制无需 Agent。
+`--record NEW_DIR` 开启。录制开关与原生 ROS 2 发布开关相互独立。
 
 ## 录制
 
 在板端执行。先停止已有 VIO/标定采集，关闭 PFC 实时预览，避免抢占 IIO：
 
 ```sh
-cd /mnt/data/schurvins-gcc11-static-micro-ros
+cd /mnt/data/schurvins-gcc11-native-dds
 record_dir=/mnt/data/vio-record-$(date +%Y%m%d-%H%M%S)
-export SCHUR_MICRO_ROS=0
+export SCHUR_ROS=0
 ./run.sh --vio schurvins.yaml \
   auto "$record_dir/live-poses.csv" 0 --record "$record_dir"
 ```
@@ -23,13 +23,11 @@ Ctrl-C 会停止采集、排空写盘队列并关闭录制。等日志出现 `re
 仍需发布位姿时设置：
 
 ```sh
-export SCHUR_MICRO_ROS=1
-export SCHUR_MICRO_ROS_AGENT=192.168.123.2
-export SCHUR_MICRO_ROS_PORT=8888
-export SCHUR_MICRO_ROS_DOMAIN=0
+export SCHUR_ROS=1
+export ROS_DOMAIN_ID=0
 ```
 
-随后使用上面的同一录制命令。Agent 与订阅步骤见 [README](README.md#实时运行)。
+随后使用上面的同一录制命令。订阅步骤见 [README](README.md#实时运行)。
 
 建议开头静止 3–5 秒建立初始状态，再做触发问题的转动/平移，末尾再静止几秒。
 将完整终端日志也保留下来，便于对应失败时刻。不要在发散后立即断电或使用 `kill -9`。
@@ -64,7 +62,7 @@ CSV 用 17 位有效数字保存浮点数，避免回放时引入精度截断。
 完成录制后，在同一个程序包中运行：
 
 ```sh
-SCHUR_MICRO_ROS=0 ./run.sh --replay "$record_dir" "$record_dir/replay-poses.csv"
+SCHUR_ROS=0 ./run.sh --replay "$record_dir" "$record_dir/replay-poses.csv"
 ```
 
 回放不启动相机、不打开 IIO，直接使用目录内 `replay.yaml`、`stereo.csv` 和 `imu.csv`。
@@ -77,14 +75,14 @@ SCHUR_MICRO_ROS=0 ./run.sh --replay "$record_dir" "$record_dir/replay-poses.csv"
 原有 CSV 入口也可用：
 
 ```sh
-SCHUR_MICRO_ROS=0 ./run.sh "$record_dir/replay.yaml" \
+SCHUR_ROS=0 ./run.sh "$record_dir/replay.yaml" \
   "$record_dir/stereo.csv" "$record_dir/imu.csv" "$record_dir/replay-poses.csv"
 ```
 
 异常退出的数据默认拒绝回放。为诊断崩溃/发散，可显式尝试已写完整的索引前缀：
 
 ```sh
-SCHUR_MICRO_ROS=0 ./run.sh --replay "$record_dir" \
+SCHUR_ROS=0 ./run.sh --replay "$record_dir" \
   "$record_dir/replay-partial-poses.csv" --allow-incomplete
 ```
 

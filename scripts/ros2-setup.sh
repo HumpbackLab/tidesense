@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Source the ROS 2 installation selected by the caller or installed on this host.
 tidesense_source_ros2() {
-  local setup=${TIDESENSE_ROS_SETUP:-${MICRO_ROS_HOST_SETUP:-}}
+  local setup=${TIDESENSE_ROS_SETUP:-}
   local candidates=()
   if [[ -z "$setup" && -n ${ROS_DISTRO:-} ]]; then
     setup="/opt/ros/$ROS_DISTRO/setup.bash"

@@ -101,7 +101,7 @@ def main():
                 for row, value in zip(raw, corrected):
                     stream.write(row[0] + ',' + ','.join(format(v, '.17g') for v in value) + '\n')
         env = {k: v for k, v in os.environ.items() if not k.startswith('SCHUR_')}
-        runtime = dict(SCHUR_MICRO_ROS='0', SCHUR_PREDICTION='0',
+        runtime = dict(SCHUR_ROS='0', SCHUR_PREDICTION='0',
                        SCHUR_TIMING_CSV=str(out / 'timing.csv'),
                        SCHUR_IMU_DEBUG_CSV=str(out / 'states.csv'), **settings)
         env.update(runtime)

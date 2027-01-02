@@ -19,7 +19,6 @@ mkdir -p "$work/ws/src"
 python3 - "$sdk" "$here" <<'PY'
 import io,pathlib,subprocess,sys,tarfile,json,yaml
 sdk=pathlib.Path(sys.argv[1]);here=pathlib.Path(sys.argv[2]);root=sdk/'install/native-dds/ws/src'
-cached=sdk/'install/micro-ros/firmware/mcu_ws'
 manifest={}
 for name,spec in yaml.safe_load((here/'sources.repos').read_text())['repositories'].items():
  dest=root/name.replace('/','_')
@@ -31,20 +30,17 @@ for name,spec in yaml.safe_load((here/'sources.repos').read_text())['repositorie
    actual=subprocess.check_output(['git','-C',str(dest),'rev-parse','HEAD'],text=True).strip()
    if actual!=rev:raise SystemExit('Unexpected native DDS revision: '+str(dest))
   continue
- src=cached/name
- available=(src/'.git').is_dir() and subprocess.run(['git','-C',str(src),'cat-file','-e',rev+'^{commit}'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
- if not available:
-  src=sdk/'install/native-dds/source-cache'/name
-  src.parent.mkdir(parents=True,exist_ok=True)
-  if not (src/'.git').is_dir():
-   subprocess.run(['git','init',str(src)],check=True)
-   subprocess.run(['git','-C',str(src),'remote','add','origin',spec['url']],check=True)
-  if subprocess.run(['git','-C',str(src),'cat-file','-e',rev+'^{commit}'],stderr=subprocess.DEVNULL).returncode:
-   for attempt in range(3):
-    fetched=subprocess.run(['git','-C',str(src),'fetch','--depth','1','origin',rev])
-    if fetched.returncode==0:break
-   fetched.check_returncode()
-  subprocess.run(['git','-C',str(src),'checkout','--detach',rev],check=True)
+ src=sdk/'install/native-dds/source-cache'/name
+ src.parent.mkdir(parents=True,exist_ok=True)
+ if not (src/'.git').is_dir():
+  subprocess.run(['git','init',str(src)],check=True)
+  subprocess.run(['git','-C',str(src),'remote','add','origin',spec['url']],check=True)
+ if subprocess.run(['git','-C',str(src),'cat-file','-e',rev+'^{commit}'],stderr=subprocess.DEVNULL).returncode:
+  for attempt in range(3):
+   fetched=subprocess.run(['git','-C',str(src),'fetch','--depth','1','origin',rev])
+   if fetched.returncode==0:break
+  fetched.check_returncode()
+ subprocess.run(['git','-C',str(src),'checkout','--detach',rev],check=True)
  data=subprocess.check_output(['git','-C',str(src),'archive',rev])
  dest.mkdir();tarfile.open(fileobj=io.BytesIO(data)).extractall(dest)
 # Use the host IDL compiler and disable unneeded runtime features.

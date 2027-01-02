@@ -46,7 +46,7 @@ def main():
     for name in args.variants:
         run = out / name
         run.mkdir()
-        runtime = dict(SCHUR_MICRO_ROS='0', SCHUR_PREDICTION='0',
+        runtime = dict(SCHUR_ROS='0', SCHUR_PREDICTION='0',
                        SCHUR_FRAME_MARKERS='1', SCHUR_TIMING_CSV=str(run / 'timing.csv'),
                        LD_LIBRARY_PATH=str(library) + ':' + os.environ.get('LD_LIBRARY_PATH', ''),
                        OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1')

@@ -11,14 +11,14 @@ C906_FRONT_FASTMEM=ON C906_LK_DUAL_BATCH=ON scripts/c906/build.sh --frontend-pro
 python3 scripts/vio-compare/openvins/build_tpu.py --frontend --early-pipeline --sparse-nms --lazy-mask --latest-intrinsics --lk-batch 16 --lk-roi-cache --lk-dual --qr7 --arch a53 --jobs 4
 python3 scripts/vio-compare/openvins/build_live.py \
   --core-build install/openvins-c906-tpu/build-a53 \
-  --output install/openvins-c906-frontend/live/bin/openvins_live --micro-ros on
+  --output install/openvins-c906-frontend/live/bin/openvins_live --ros-backend native-dds
 ```
 
 部署后停止其他相机和 TPU 程序，再在板端运行。`run-front.sh` 独占 TPU，正常退出恢复固件和驱动。
 
 ```sh
 cd /mnt/data/openvins-c906-front/live
-OPENVINS_MICRO_ROS=0 ./run-front.sh \
+OPENVINS_ROS=0 ./run-front.sh \
   config/estimator_config.yaml /mnt/data/sensor_cfg.ini auto pose-front.csv 0
 ```
 
@@ -35,14 +35,14 @@ C906_FRONT_FASTMEM=ON C906_LK_DUAL_BATCH=ON scripts/c906/build.sh --frontend-pro
 python3 scripts/vio-compare/openvins/build_tpu.py --frontend --early-pipeline --sparse-nms --lazy-mask --latest-intrinsics --lk-batch 16 --lk-roi-cache --lk-dual --qr7 --arch a53 --jobs 4
 python3 scripts/vio-compare/openvins/build_live.py \
   --core-build install/openvins-c906-tpu/build-a53 \
-  --output install/openvins-c906-frontend/live/bin/openvins_live --micro-ros on
+  --output install/openvins-c906-frontend/live/bin/openvins_live --ros-backend native-dds
 ```
 
 After deployment stop other camera and TPU users. On the board, `run-front.sh` takes exclusive control of the TPU and restores the firmware and driver on normal exit.
 
 ```sh
 cd /mnt/data/openvins-c906-front/live
-OPENVINS_MICRO_ROS=0 ./run-front.sh \
+OPENVINS_ROS=0 ./run-front.sh \
   config/estimator_config.yaml /mnt/data/sensor_cfg.ini auto pose-front.csv 0
 ```
 

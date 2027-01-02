@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifdef BENCH_NATIVE
-#include "native_bridge.hpp"
-using Bridge=NativeBridge;
-#else
-#include "../micro_ros_bridge.hpp"
-using Bridge=MicroRosBridge;
-#endif
+#include "../ros_bridge.hpp"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -28,7 +22,7 @@ int main(int argc,char** argv) {
   if(argc!=3) throw std::runtime_error("Usage: benchmark HZ SECONDS");
   const unsigned hz=std::stoul(argv[1]),seconds=std::stoul(argv[2]);
   if((hz!=20&&hz!=200)||seconds<5||seconds>120) throw std::runtime_error("invalid rate/duration");
-  const double startup_cpu=cpu();auto startup=std::chrono::steady_clock::now();Bridge bridge;
+  const double startup_cpu=cpu();auto startup=std::chrono::steady_clock::now();RosBridge bridge;
   const double p[3]={1.25,-2.5,3.75},q[4]={0,0,0,1};
   const auto period=std::chrono::nanoseconds(1000000000ULL/hz);
   const unsigned warmup=hz*5;

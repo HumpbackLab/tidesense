@@ -151,7 +151,7 @@ def main():
         out.mkdir()
         command = [str(args.binary), str(calibration),
                    str(args.recording / 'stereo.csv'), str(args.recording / 'imu.csv'), str(out / 'poses.csv')]
-        settings = dict(SCHUR_MICRO_ROS='0', SCHUR_PREDICTION='0',
+        settings = dict(SCHUR_ROS='0', SCHUR_PREDICTION='0',
                         SCHUR_TIMING_CSV=str(out / 'timing.csv'), **switches)
         env = {k: v for k, v in os.environ.items() if not k.startswith('SCHUR_')}
         env.update(settings)

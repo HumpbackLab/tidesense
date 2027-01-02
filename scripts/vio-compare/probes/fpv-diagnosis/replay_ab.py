@@ -135,7 +135,7 @@ def main():
             out.mkdir()
             selected = calibration if name.startswith('matched-imu') else args.calibration
             env = {k: v for k, v in os.environ.items() if not k.startswith('SCHUR_')}
-            settings = dict(SCHUR_MICRO_ROS='0', SCHUR_PREDICTION='0', SCHUR_TIMING_CSV=str(out / 'timing.csv'))
+            settings = dict(SCHUR_ROS='0', SCHUR_PREDICTION='0', SCHUR_TIMING_CSV=str(out / 'timing.csv'))
             settings.update(VARIANTS[name])
             env.update(settings)
             command = [str(args.binary), str(selected), str(args.stereo), str(args.imu), str(out / 'poses.csv')]

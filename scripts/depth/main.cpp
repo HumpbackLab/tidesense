@@ -36,7 +36,7 @@ int main(int argc, char** argv) try {
       std::cout << "tidesense_depth [--calibration SCHUR.yaml]\n"
         "  [--width 320|640] [--disparities 16..WIDTH-16] [--fps 0.1..20] [--frames N]\n"
         "Default: 320x200, D32, block15, 20Hz selection from FSIN 20Hz.\n"
-        "micro-ROS: SCHUR_MICRO_ROS_AGENT=HOST_IP, optional SCHUR_MICRO_ROS_PORT/DOMAIN.\n"
+        "Native ROS 2 / Cyclone DDS: ROS_DOMAIN_ID=0..232, optional CYCLONEDDS_URI.\n"
         "Topics: /tidesense/depth/image_raw (16UC1 mm, 0 invalid), depth/camera_info.\n";
       return 0;
     }

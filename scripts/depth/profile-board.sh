@@ -18,7 +18,8 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-TIDESENSE_DEPTH_PROFILE="$tmp/stages.csv" "$base/tidesense_depth" \
+. "$package/native-env.sh"
+TIDESENSE_DEPTH_PROFILE="$tmp/stages.csv" "$package/lib/ld-linux-aarch64.so.1" --library-path "$package/lib" "$base/tidesense_depth" \
   --calibration "$package/calibration.yaml" --width "$width" --fps 20 \
   >"$tmp/run.log" 2>&1 &
 app_pid=$!

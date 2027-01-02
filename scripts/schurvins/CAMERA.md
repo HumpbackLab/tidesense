@@ -4,7 +4,7 @@
 `schurvins_camera` 或 `fsin.sh`。SC7U22 IMU 入口见 [IMU.md](IMU.md)。
 
 ```sh
-cd /mnt/data/schurvins-gcc11-static-micro-ros
+cd /mnt/data/schurvins-gcc11-native-dds
 ./run.sh --camera-smoke 120
 ./run.sh --camera schurvins.yaml /tmp/visual-poses.csv 0
 ./run.sh --vio-smoke auto 120

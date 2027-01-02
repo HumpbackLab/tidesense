@@ -61,7 +61,7 @@ def main():
             for repeat in range(args.repeats):
                 out = args.output / record / name / str(repeat)
                 out.mkdir(parents=True)
-                runtime = {'SCHUR_MICRO_ROS': '0', 'SCHUR_PREDICTION': '0',
+                runtime = {'SCHUR_ROS': '0', 'SCHUR_PREDICTION': '0',
                            'SCHUR_TIMING_CSV': str(out / 'timing.csv'),
                            'LD_LIBRARY_PATH': str(args.binary.parent) + ':' + os.environ.get('LD_LIBRARY_PATH', ''),
                            **VARIANTS[name]}

@@ -18,7 +18,7 @@ cmake -S "$sdk/scripts/schurvins" -B "$build_dir" \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-I/usr/include/eigen3 \
   -DCMAKE_PROJECT_INCLUDE="$here/native.cmake" \
   -DSCHUR_SOURCE="$source_dir" -DSCHUR_STATIC=OFF \
-  -DSCHUR_WITH_MICRO_ROS=OFF -DSCHUR_SYNC_OUTLIER_OBSERVATIONS=OFF \
+  -DSCHUR_ROS_BACKEND=none -DSCHUR_SYNC_OUTLIER_OBSERVATIONS=OFF \
   -DWORK="$work" -DGLOG_LIBRARY="$work/stage/lib/libglog.so" -DOpenCV_DIR="$opencv"
 targets=(schurvins_stereo schurvins_midpoint_pixel_test schurvins_imu_intrinsics_test)
 if grep -q 'RegisterCurrentFramePoints' "$source_dir/svo/include/svo/schur_vins.h"; then

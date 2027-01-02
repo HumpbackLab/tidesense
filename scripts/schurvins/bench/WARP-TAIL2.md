@@ -63,7 +63,7 @@ base 24.307、TAIL2 23.657 ms/帧，减少约2.67%。所有复测位姿仍与本
 推荐构建（保留原六项优化，仅启用新增TAIL2）：
 
 ```sh
-SCHUR_WITH_MICRO_ROS=ON SCHUR_BUILD_BENCHMARKS=ON \
+SCHUR_ROS_BACKEND=native-dds SCHUR_BUILD_BENCHMARKS=ON \
 SCHUR_OPT_HALFSAMPLE_NEON=ON SCHUR_OPT_ZMSSD_NEON=ON \
 SCHUR_OPT_FAST10_NEON=ON SCHUR_OPT_ALIGN2D_NEON=ON \
 SCHUR_OPT_ALIGN2D_HESSIAN_NEON=ON SCHUR_OPT_WARP_AFFINE_NEON=ON \
@@ -71,7 +71,7 @@ SCHUR_OPT_WARP_TAIL2=ON \
   scripts/schurvins/build.sh
 ```
 
-运行时仍可 `SCHUR_MICRO_ROS=0`；不需要ROS Agent。
+运行时仍可 `SCHUR_ROS=0`；不需要ROS Agent。
 
 构建 base/tail 两组独立对照产物（依赖上面的core和benchmark目标已构建）：
 
@@ -86,7 +86,7 @@ python3 scripts/schurvins/bench/build-warp-tail-variants.py \
 
 ```sh
 ./schurvins_warp_bench /path/to/left.pgm /path/to/right.pgm
-SCHUR_MICRO_ROS=0 SCHUR_TIMING_CSV=/tmp/timing.csv ./schurvins_stereo \
+SCHUR_ROS=0 SCHUR_TIMING_CSV=/tmp/timing.csv ./schurvins_stereo \
   --replay /mnt/data/vio-record-20260924-121320 /tmp/poses.csv --allow-incomplete
 ```
 
