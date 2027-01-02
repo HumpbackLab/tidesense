@@ -23,6 +23,9 @@
 #include <opencv2/imgproc.hpp>
 #include <yaml-cpp/yaml.h>
 #include "stereo_options.hpp"
+#ifdef SCHUR_DEPTH
+#include "modules/module.hpp"
+#endif
 #include <svo/imu_handler.h>
 #include <svo/stereo_triangulation.h>
 #include <svo/tracker/feature_tracker.h>
@@ -68,6 +71,14 @@ std::string path(const std::string& csv, const std::string& name) {
 }
 
 int main(int argc, char** argv) {
+  if (argc > 1 && std::string(argv[1]) == "--depth-ctl") {
+#ifdef SCHUR_DEPTH
+    return tide::depthControl(argc, argv);
+#else
+    std::cerr << "This package was built without SCHUR_BUILD_DEPTH=ON\n";
+    return 2;
+#endif
+  }
   bool allow_incomplete = argc == 5 && std::string(argv[1]) == "--replay"
     && std::string(argv[4]) == "--allow-incomplete";
   if (allow_incomplete) --argc;
@@ -103,6 +114,10 @@ int main(int argc, char** argv) {
       "  schurvins_stereo --camera CALIB.yaml POSES.csv [FRAMES]\n"
       "  schurvins_stereo --camera-smoke [FRAMES]\n"
       "  schurvins_stereo --vio CALIB.yaml IMU_DEVICE POSES.csv [FRAMES] [--record NEW_DIR]\n"
+#ifdef SCHUR_DEPTH
+      "  schurvins_stereo --depth-ctl start [1..20] | stop | status\n"
+      "    Live --vio with native DDS: SCHUR_DEPTH=1, SCHUR_DEPTH_HZ=15, SCHUR_DEPTH_MODEL=FILE.\n"
+#endif
       "  schurvins_stereo --replay RECORD_DIR POSES.csv [--allow-incomplete]\n"
       "    Records consumed mono8 pairs + continuous IMU with input calibration snapshots.\n"
       "    Replay uses aligned timestamps and applies configured IMU intrinsics once; no hardware/ROS required.\n"
@@ -301,6 +316,21 @@ int main(int argc, char** argv) {
       else std::cout << "Live stereo visual frontend, IMU disabled\n";
       std::cout << "Camera timestamp offset_ns=" << camera_offset_ns << " (uncalibrated if zero)\n";
     }
+#ifdef SCHUR_DEPTH
+    tide::ModuleManager modules;
+    const bool module_input = live_vio && !smoke && ros.enabled();
+    if (module_input) {
+      try {
+        const char* model = std::getenv("SCHUR_DEPTH_MODEL");
+        const tide::ModuleContext context{calibration, camera_config.mode.width, camera_config.mode.height};
+        modules.add(tide::depthModule(context, modules, model ? model : executableDirectory() + "/../us3net.cvimodel"));
+      } catch (const std::exception& e) {
+        std::cerr << "Depth disabled: " << e.what() << '\n';
+      }
+    } else if (live_vio && !smoke && std::getenv("SCHUR_DEPTH") && std::string(std::getenv("SCHUR_DEPTH")) == "1") {
+      std::cerr << "Depth disabled: enable native ROS 2 for live depth\n";
+    }
+#endif
     std::ofstream timings;
     if (const char* timing_path = std::getenv("SCHUR_TIMING_CSV")) {
       timings.open(timing_path);
@@ -337,6 +367,9 @@ int main(int argc, char** argv) {
     while (true) {
       uint64_t t;
       std::vector<cv::Mat> pair;
+#ifdef SCHUR_DEPTH
+      tide::FrameInfo info;
+#endif
       if (camera) {
         if (frame_limit && frames >= frame_limit) break;
         LivePair input;
@@ -355,6 +388,14 @@ int main(int argc, char** argv) {
         if (now < raw_stamp) throw std::runtime_error("VI PTS is not in the expected monotonic clock domain");
         max_age_ms = std::max(max_age_ms, (now-raw_stamp)*1e-6);
         pair = {input.left, input.right};
+#ifdef SCHUR_DEPTH
+        if (module_input) {
+          info.sequence = input.header.sequence;
+          info.capture_ns = raw_stamp;
+          info.stamp_ns = t;
+          info.ros_ns = uint64_t(int64_t(t) + ros_clock_offset);
+        }
+#endif
         if (live_imu) {
           auto samples = live_imu->through(t, interrupted);
           if (interrupted) break;
@@ -420,6 +461,9 @@ int main(int argc, char** argv) {
       svo::Quaternion rotation;
       if (imu && !vio.hasStarted()) {
         if (!imu->getInitialAttitude(t * 1e-9, rotation)) {
+#ifdef SCHUR_DEPTH
+          if (module_input) modules.onFrame({info, pair[0], pair[1]});
+#endif
           ++frames;
           continue;
         }
@@ -445,7 +489,16 @@ int main(int argc, char** argv) {
       ++frames;
       auto f = vio.getLastFrames();
       if (f && f->imu_ready_) ++fused;
+#ifdef SCHUR_DEPTH
+      // Depth remains available during lost tracking. Keep the pose invalid
+      // unless this frame has its own visual correction.
+      const bool current = f && uint64_t(f->getMinTimestampNanoseconds()) == t;
+      info.imu_ready = current && f->imu_ready_;
+#endif
       if (!f || !tracking_healthy) {
+#ifdef SCHUR_DEPTH
+        if (module_input) modules.onFrame({info, pair[0], pair[1]});
+#endif
         if (prediction) prediction->invalidate();
         else output.submit(t, false);
         continue;
@@ -453,6 +506,16 @@ int main(int argc, char** argv) {
       auto T = f->get_T_W_B();
       const auto p = T.getPosition(); const auto q = T.getEigenQuaternion();
       if (!p.allFinite() || !q.coeffs().allFinite()) throw std::runtime_error("Non-finite pose");
+#ifdef SCHUR_DEPTH
+      if (module_input) {
+        if (current) {
+          info.pose.valid = true;
+          std::copy_n(p.data(), 3, info.pose.p.data());
+          std::copy_n(q.coeffs().data(), 4, info.pose.q.data());
+        }
+        modules.onFrame({info, pair[0], pair[1]});
+      }
+#endif
       ++tracked;
       // Smoke modes use test geometry and must never advertise a usable pose.
       if (smoke) output.submit(t, false);

@@ -9,6 +9,9 @@ front=OFF
 batch=${C906_LK_BATCH:-16}
 if [[ ${1:-} == --tpu-probe && $# == 1 ]]; then
     probe=ON
+elif [[ ${1:-} == --us3net && $# == 1 ]]; then
+    # Reuse only the FreeRTOS mailbox slot. The TPU stays owned by Linux.
+    depth_include="-DCMAKE_PROJECT_arch_INCLUDE=$repo/scripts/c906-us3net/firmware.cmake"
 elif [[ ${1:-} == --depth && $# == 1 ]]; then
     probe=ON
     depth_include="-DCMAKE_PROJECT_arch_INCLUDE=$repo/scripts/c906-depth/firmware.cmake"
@@ -20,7 +23,7 @@ elif [[ ${1:-} == --frontend-probe && $# == 1 ]]; then
     lk=ON
     front=ON
 elif [[ $# != 0 ]]; then
-    echo "usage: $0 [--tpu-probe|--lk-probe|--frontend-probe|--depth]" >&2
+    echo "usage: $0 [--tpu-probe|--lk-probe|--frontend-probe|--depth|--us3net]" >&2
     exit 2
 fi
 lk_roi_cache=${C906_LK_ROI_CACHE:-$front}
@@ -79,6 +82,10 @@ cmake --build "$rtos/build/c906-reload" --target install
 name=cvirtos-reload-base
 [[ "$probe" == OFF ]] || name=cvirtos-reload-tpu
 [[ ${1:-} != --depth ]] || name=cvirtos-reload-depth
+if [[ ${1:-} == --us3net ]]; then
+    name=cvirtos-reload-us3net
+    cp "$repo/scripts/c906-us3net/switch.sh" "$out/us3net-switch.sh"
+fi
 [[ "$lk" == OFF ]] || name=cvirtos-reload-tpu-lk
 [[ "$front" == OFF ]] || name=cvirtos-reload-tpu-front
 # Use the actual link output, avoiding timestamp-based install copies.

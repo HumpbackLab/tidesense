@@ -2,8 +2,9 @@
 # Temporary ownership only. No FIP writes, camera service changes or reboot.
 set -eu
 here=$(CDPATH='' cd "$(dirname "$0")" && pwd)
-v=${VIO_DEPTH_DIR:-/mnt/data/tidesense-vio-depth}
-cal=${DEPTH_CALIBRATION:-$v/calibration.yaml}
+v=${VIO_DEPTH_DIR:-$here}
+cal=${DEPTH_CALIBRATION:-${VIO_DEPTH_DIR:+$v/calibration.yaml}}
+cal=${cal:-/mnt/data/schurvins-gcc11-native-dds/schurvins.yaml}
 action=${1:-help}
 case "$action" in
   check|live) shift ;;
@@ -15,7 +16,7 @@ case "$C906_DEPTH_MATCHER" in
   *) echo 'C906_DEPTH_MATCHER must be sad or sgm' >&2; exit 2 ;;
 esac
 [ ! -d /run/tidesense-uvc ] || { echo 'Stop UVC first' >&2; exit 1; }
-[ -r "$cal" ] && [ -x "$v/bin/schurvins_camera" ] || { echo 'Missing vio-depth package or calibration' >&2; exit 1; }
+[ -r "$cal" ] && [ -x "$v/bin/schurvins_camera" ] || { echo 'Missing camera helper or calibration' >&2; exit 1; }
 [ -d /sys/module/cv181x_tpu ] && [ -r /mnt/system/ko/cv181x_tpu.ko ] || {
     echo 'Expected normal Linux TPU driver' >&2; exit 1;
 }

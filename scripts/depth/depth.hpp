@@ -34,5 +34,6 @@ class StereoDepth {
   DepthIntrinsics info_;
   bool half_input_;
   cv::Mat map1_[2], map2_[2], valid_[2], rect_[2], disparity_;
+  cv::Mat packed_[2], padded_;
   cv::Ptr<cv::StereoBM> bm_;
 };

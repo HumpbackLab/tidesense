@@ -79,8 +79,7 @@ The clone script downloads the repositories in the manifest and initializes thei
 The build uses the sourced ROS 2 environment, or the `setup.bash` specified by `TIDESENSE_ROS_SETUP`.
 Pinned dependencies are downloaded on the first build.
 Before building, [prepare the US³Net model](scripts/vio-depth/README.md#english) or set `TIDESENSE_US3NET_MODEL` to a compiled BF16 model.
-SchurVINS, dataset, UVC, depth, vio-depth, and perf are preinstalled by default.
-The A53 publishes VIO, standalone depth and combined output over native ROS 2 DDS.
+SchurVINS, dataset, UVC, depth and perf are preinstalled by default. Native ROS 2 SchurVINS includes a [switchable stereo depth module](scripts/schurvins/modules/README.md#english) with [optional C906 acceleration](scripts/c906-us3net/README.md).
 
 SD card image: `install/soc_sg2002_tidesense_arm64_sd/tidesense-sdcard.img`.
 It contains BOOT, ROOTFS, and DATA partitions; DATA expands automatically on the first boot.

@@ -27,6 +27,15 @@ int main(int argc, char** argv) try {
   disparity.at<int16_t>(0,60)=1;
   require(!StereoDepth::millimetres(disparity,10,valid,valid).at<uint16_t>(0,60),"Overflow depth accepted");
   if (argc>1) {
+    StereoDepth reduced(argv[1],320,0,true);
+    cv::Mat source(202,644,CV_8U);
+    cv::RNG(912).fill(source,cv::RNG::UNIFORM,0,256);
+    const auto left=source(cv::Rect(1,1,320,200)),right=source(cv::Rect(322,1,320,200));
+    auto fast=reduced.rectify(left,right);
+    for (auto& image:fast) image=image.clone();
+    const auto reference=reduced.rectify(left,right,false);
+    for (int side=0;side<2;++side)
+      require(cv::norm(fast[side],reference[side],cv::NORM_INF)==0,"Reduced remap differs from OpenCV");
     StereoDepth actual(argv[1],320,32);
     const auto& i=actual.intrinsics();
     require(i.reference==1 && i.baseline>0.049 && i.baseline<0.051 && i.fx>100,"Reference-board calibration error");

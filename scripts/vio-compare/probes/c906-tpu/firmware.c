@@ -1,3 +1,6 @@
+#ifdef TIDESENSE_C906_US3NET
+#include "../../../c906-us3net/firmware.h"
+#else
 /* Included by the temporary FreeRTOS command task. No Linux TPU execution. */
 #include "shared.h"
 #ifdef TIDESENSE_C906_DEPTH
@@ -240,3 +243,5 @@ static void c906_tpu_probe(uintptr_t base)
     ctl->total_ticks = probe_clock() - start;
     clean_dcache_range(base, TPU_PROBE_CONTROL_BYTES);
 }
+
+#endif /* TIDESENSE_C906_US3NET */

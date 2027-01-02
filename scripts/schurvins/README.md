@@ -25,6 +25,8 @@ SCHUR_PREDICTION=0 ./run.sh --vio schurvins.yaml auto /mnt/data/poses.csv 0
 
 电脑端按[原生 DDS 说明](native_dds/README.md)订阅 `/tidesense/pose` 和 `/tidesense/tracking`。`SCHUR_JPEG_QUALITY=80` 开启[双目 JPEG](CAMERA.md)，`SCHUR_ROS=0` 关闭 ROS 输出，串口不受影响。
 
+启用[双目深度模块](modules/README.md)的版本可在 VIO 运行期间使用 `./run.sh --depth-ctl start 15` 和 `./run.sh --depth-ctl stop` 开关深度。
+
 ## 坐标系与串口
 
 按[接收指南](https://github.com/HumpbackLab/tidesense_docs/blob/master/vio-output.md)在 TideConfigurator 中选择安装角和输出坐标系。安装角始终按机体 FRD 填写。ROS 2 和 MAVLink 共用局部坐标系，X 沿首次有效机头方向的水平投影。FRD 为前、右、下，FLU 为前、左、上。位置参考点是 IMU。
@@ -67,6 +69,8 @@ SCHUR_PREDICTION=0 ./run.sh --vio schurvins.yaml auto /mnt/data/poses.csv 0
 ```
 
 Follow the [native DDS guide](native_dds/README.md#english) to subscribe to `/tidesense/pose` and `/tidesense/tracking`. Set `SCHUR_JPEG_QUALITY=80` for [stereo JPEG](CAMERA.md) or `SCHUR_ROS=0` to disable ROS while keeping serial output available.
+
+Builds with the [stereo depth module](modules/README.md#english) support `./run.sh --depth-ctl start 15` and `./run.sh --depth-ctl stop` while VIO runs.
 
 ### Frames and serial output
 

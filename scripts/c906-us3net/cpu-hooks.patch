@@ -1,0 +1,33 @@
+--- a/src/common/cpu_function/grid_sampler.cpp
++++ b/src/common/cpu_function/grid_sampler.cpp
+@@ -6,2 +6,5 @@
+ #include <cpu_function/grid_sampler.hpp>
++#ifdef CVI_CPU_OFFLOAD
++#include <cpu_offload.hpp>
++#endif
+
+@@ -77,2 +80,7 @@
+ void GridSamplerFunc::run() {
++#ifdef CVI_CPU_OFFLOAD
++  if (mode == GridSamplerBilinear && padding_mode == GridSamplerZeros && align_corners &&
++      offload_bilinear(*_bottoms[0], *_tops[0], _bottoms[1].get()))
++    return;
++#endif
+   auto input_tensor = _bottoms[0];
+--- a/src/common/cpu_function/interpolation.cpp
++++ b/src/common/cpu_function/interpolation.cpp
+@@ -6,2 +6,5 @@
+ #include <cpu_function/interpolation.hpp>
++#ifdef CVI_CPU_OFFLOAD
++#include <cpu_offload.hpp>
++#endif
+
+@@ -326,2 +329,8 @@
+ void InterpolationFunc::run() {
++#ifdef CVI_CPU_OFFLOAD
++  if (coordinate_transformation_mode == "align_corners" && pad_beg_ == 0 && pad_end_ == 0 &&
++      _top->shape.size() == 4 && _top->shape[2] == height_out_ && _top->shape[3] == width_out_ &&
++      offload_bilinear(*_bottom, *_top, nullptr))
++    return;
++#endif
+   auto input = _bottom->cpu_data<float>();

@@ -21,6 +21,8 @@ def main():
     parser.add_argument('--min-pairs', type=int, default=1)
     parser.add_argument('--require-hz', type=float, default=0)
     parser.add_argument('--require-tracking', action='store_true', help='Require at least one tracking status message')
+    parser.add_argument('--predicted', action='store_true',
+                        help='Pose is on the IMU clock. Check depth/CameraInfo pairs and pose reception separately.')
     args = parser.parse_args()
     if not math.isfinite(args.seconds) or args.seconds <= 0 or args.min_pairs < 0 or not 0 <= args.require_hz <= 100:
         parser.error('Invalid duration, pair count or rate')
@@ -66,11 +68,13 @@ def main():
                 errors.append('Invalid CameraInfo')
                 return
             camera_info = dict(K=list(msg.k), D=list(msg.d), R=list(msg.r), P=list(msg.p), frame_id=msg.header.frame_id)
+        if args.predicted and kind == 'pose':
+            return
         entry = pending.setdefault(t, {})
         if kind in entry:
             errors.append('Duplicate timestamp in '+kind)
         entry[kind] = received
-        if all(key in entry for key in ('image', 'info', 'pose')):
+        if 'image' in entry and 'info' in entry and (args.predicted or 'pose' in entry):
             joined.append(dict(stamp_ns=t, received=max(entry.values()), spread_ms=(max(entry.values())-min(entry.values()))*1000))
             del pending[t]
         while len(pending) > 200:
@@ -85,7 +89,7 @@ def main():
         node.create_subscription(Bool, '/tidesense/tracking', on_tracking, qos_profile_sensor_data),
         node.create_subscription(Image, '/tidesense/depth/image_raw', lambda m: receive(m, 'image'), qos),
         node.create_subscription(CameraInfo, '/tidesense/depth/camera_info', lambda m: receive(m, 'info'), qos),
-        node.create_subscription(PoseStamped, '/tidesense/pose', lambda m: receive(m, 'pose'), qos),
+        node.create_subscription(PoseStamped, '/tidesense/pose', lambda m: receive(m, 'pose'), qos_profile_sensor_data),
     ]
     print('VIO + depth receiver ready', flush=True)
     begin = time.monotonic()
@@ -110,7 +114,11 @@ def main():
                     interval_p50_ms=float(np.median(intervals)), interval_p99_ms=float(np.percentile(intervals, 99)))
     if args.require_tracking and not sum(tracking.values()):
         errors.append('No tracking status received')
-    summary = dict(tracking=tracking, depth=stats(depth_rows), pose=stats(pose_rows), joined=stats(joined), errors=errors)
+    if args.predicted and not pose_rows:
+        errors.append('No predicted poses received')
+    summary = dict(paired='image+info' if args.predicted else 'image+info+pose', tracking=tracking, depth=stats(depth_rows), pose=stats(pose_rows), joined=stats(joined), errors=errors)
+    if depth_rows:
+        summary['depth']['mean_valid_pixels'] = float(np.mean([row['valid_pixels'] for row in depth_rows]))
     if args.output:
         (args.output / 'results.json').write_text(json.dumps(dict(summary=summary, camera=camera_info,
             depth=depth_rows, poses=pose_rows, joined=joined), indent=2)+'\n')

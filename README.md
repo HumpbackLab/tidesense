@@ -75,7 +75,7 @@ build_all
 克隆脚本按清单下载各仓库，并初始化它们的子模块。
 构建使用已加载的 ROS 2，或通过 `TIDESENSE_ROS_SETUP` 指定 `setup.bash`；首次下载锁定依赖。
 构建前按[联合模式说明](scripts/vio-depth/README.md)准备 US³Net 模型，或设置 `TIDESENSE_US3NET_MODEL` 指向已编译的 BF16 模型。
-默认预装 SchurVINS、dataset、UVC、depth、vio-depth 和 perf。VIO、独立深度与联合模式均由 A53 通过原生 ROS 2 DDS 发布。
+默认预装 SchurVINS、dataset、UVC、depth 和 perf。原生 ROS 2 版 SchurVINS 内置[可热开关的深度模块](scripts/schurvins/modules/README.md)，可选用 [C906 加速](scripts/c906-us3net/README.md)。
 
 整卡镜像：`install/soc_sg2002_tidesense_arm64_sd/tidesense-sdcard.img`。
 包含 BOOT/ROOTFS/DATA，首次启动自动扩容 DATA；[烧录及重新打包](build/boards/cv181x/sg2002_tidesense_arm64_sd/README.md#制作并烧录-sd-卡)。

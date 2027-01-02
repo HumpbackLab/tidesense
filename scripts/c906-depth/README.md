@@ -1,6 +1,6 @@
 # TideSense 双目深度卸载到 C906 和 TPU
 
-适用于双目 SG2002。A53 继续运行 SchurVINS，C906 在 FreeRTOS 上独占 TPU。这个实验包与原有 `tidesense-vio-depth` 并存，普通 SD 镜像默认关闭 `C906_DEPTH`。
+适用于双目 SG2002。A53 继续运行 SchurVINS，C906 在 FreeRTOS 上独占 TPU。仅保留作传统匹配对照实验。使用 [US³Net 深度模块](../schurvins/modules/README.md) 时请保留 Linux TPU 驱动。
 
 ## 构建和部署
 
@@ -13,7 +13,7 @@ scripts/c906-depth/build.sh
 scp -O install/c906-depth.tar root@192.168.123.99:/mnt/data/
 ```
 
-在板端解包。需要保留原有的 `/mnt/data/tidesense-vio-depth`，用于相机助手、传感器配置、IMU 和标定。可以通过 `VIO_DEPTH_DIR` 或 `DEPTH_CALIBRATION` 覆盖目录或标定。使用本机实际标定，合成测试的 plane.yaml 仅供测试。
+在板端解包。实验包自带相机和 IMU 助手，默认使用 `/mnt/data/schurvins-gcc11-native-dds/schurvins.yaml`。可以通过 `VIO_DEPTH_DIR` 或 `DEPTH_CALIBRATION` 覆盖目录或标定。使用本机实际标定，合成测试的 plane.yaml 仅供测试。
 
 ```sh
 cd /mnt/data

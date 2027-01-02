@@ -1,6 +1,12 @@
 #!/bin/sh
 set -eu
 app_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export SCHUR_DEPTH_MODEL="${SCHUR_DEPTH_MODEL:-$app_dir/us3net.cvimodel}"
+# Only an explicit firmware switch opts this boot into C906 CPU operators.
+if [ -e /run/tidesense-c906-us3net.ready ]; then
+  export TIDESENSE_C906_US3NET="${TIDESENSE_C906_US3NET:-1}"
+  if [ "$TIDESENSE_C906_US3NET" = 1 ]; then export SCHUR_DEPTH_HZ="${SCHUR_DEPTH_HZ:-20}"; fi
+fi
 # Retained estimator fixes; explicit environment overrides remain available.
 export SCHUR_IMU_MIDPOINT="${SCHUR_IMU_MIDPOINT:-1}"
 export SCHUR_PIXEL_RESIDUAL="${SCHUR_PIXEL_RESIDUAL:-1}"
